@@ -72,6 +72,14 @@ def _run_dev(port):
 
         do_GET = do_POST = do_PUT = do_DELETE = _handle
 
+        def do_OPTIONS(self):  # CORS preflight (dev only; host is same-origin)
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods",
+                             "GET, POST, PUT, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.end_headers()
+
         def log_message(self, *a):
             pass
 
