@@ -223,7 +223,7 @@ function style() {
       letter-spacing: .12em; text-transform: uppercase; color: #94a3b8;
     }
     .siwb label.f { display: block; margin: 8px 0; color: #94a3b8; font-size: 12px; }
-    .siwb input[type=text], .siwb input[type=number] {
+    .siwb input[type=text], .siwb input[type=number], .siwb input[type=password] {
       width: 100%; box-sizing: border-box;
       background: rgba(5,7,18,.72); color: #e2e8f0;
       border: 1px solid rgba(34,211,238,.28);
@@ -231,7 +231,8 @@ function style() {
       font: 13px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
       transition: border-color .2s ease, box-shadow .2s ease;
     }
-    .siwb input[type=text]:focus, .siwb input[type=number]:focus {
+    .siwb input[type=text]:focus, .siwb input[type=number]:focus,
+    .siwb input[type=password]:focus {
       border-color: rgba(34,211,238,.75);
       box-shadow: 0 0 0 3px rgba(34,211,238,.16), 0 0 18px rgba(34,211,238,.25);
       outline: none;
@@ -414,7 +415,8 @@ function style() {
     }
     @media (prefers-reduced-motion: reduce) {
       .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
-      .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text] { transition: none !important; }
+      .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text],
+      .siwb input[type=password] { transition: none !important; }
     }
   `;
   document.head.append(s);
@@ -1383,7 +1385,8 @@ function settingsTab() {
   };
   const tokInp = h("input", {
     type: "password",
-    placeholder: "paste the token itself (ghp_… / github_pat_…)",
+    placeholder: "paste the token itself",
+    title: "classic ghp_… or fine-grained github_pat_… tokens",
     "aria-label": "GitHub token to install",
     autocomplete: "off", spellcheck: "false",
   });
