@@ -75,6 +75,13 @@ def _route(method, path, body=None):
         _STORE.save(mut)
         return 200, _STORE.load()["settings"]
 
+    # --- provider models (read-only /v1/models passthrough) -----------------
+    if p == "/models" and m == "GET":
+        try:
+            return 200, workflow.list_models(_STORE)
+        except RuntimeError as e:
+            return 502, {"error": str(e)}
+
     # --- projects ---------------------------------------------------------
     if p == "/projects" and m == "GET":
         return 200, list(_STORE.load()["projects"].values())

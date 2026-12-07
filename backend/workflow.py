@@ -9,10 +9,44 @@ endpoint (127.0.0.1:1234) — consumed, never managed (PLAN §9).
 import hashlib
 import json
 import time
+import urllib.error
 import urllib.request
 
 NODE_TYPES = ("trigger", "llm", "http", "code", "logic", "human-approve")
 INFER = "http://127.0.0.1:1234"
+
+
+def _infer_url(doc=None):
+    """Provider endpoint for llm nodes and model listing. A settings override
+    (settings.workflow.infer) wins; otherwise the built-in local endpoint.
+    Consumed, never managed (PLAN §9) — the workbench only ever calls it."""
+    if doc is not None:
+        u = (doc.get("settings", {}).get("workflow", {}) or {}).get("infer")
+        if u:
+            return str(u).rstrip("/")
+    return INFER
+
+
+def list_models(store):
+    """Read-only: fetch the provider's model list (OpenAI /v1/models shape).
+
+    Returns {"models": [{"id", "owned_by"}...], "source": url}. This is a
+    single GET consumed exactly like an llm node's completions call — the
+    workbench never starts, stops, or reconfigures the server (PLAN §9)."""
+    infer = _infer_url(store.load())
+    try:
+        req = urllib.request.Request(
+            infer + "/v1/models", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            res = json.loads(r.read())
+    except urllib.error.URLError as e:
+        raise RuntimeError("cannot reach the inference server at %s (%s)"
+                           % (infer, getattr(e, "reason", e))) from e
+    models = []
+    for m in res.get("data", []) or []:
+        if m.get("id"):
+            models.append({"id": m["id"], "owned_by": m.get("owned_by")})
+    return {"models": models, "source": infer}
 
 
 def _now():
@@ -117,13 +151,14 @@ def _exec_node(node, up_out, doc):
     if t == "trigger":
         return {"triggered": True}
     if t == "llm":
-        model = (doc.get("settings", {}).get("workflow", {})
-                 .get("model", "qwen3.8-27b"))
+        ws = doc.get("settings", {}).get("workflow", {}) or {}
+        model = ws.get("model", "qwen3.8-27b")
+        infer = _infer_url(doc)
         prompt = data.get("prompt", "")
         for o in up_out:
             prompt += "\n\n" + json.dumps(o)
         req = urllib.request.Request(
-            INFER + "/v1/chat/completions",
+            infer + "/v1/chat/completions",
             data=json.dumps({
                 "model": model,
                 "messages": [{"role": "user", "content": prompt}],

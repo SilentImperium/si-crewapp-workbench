@@ -183,6 +183,24 @@ function style() {
       box-shadow: 0 0 0 3px rgba(34,211,238,.16), 0 0 18px rgba(34,211,238,.25);
       outline: none;
     }
+    .siwb select {
+      width: 100%; box-sizing: border-box;
+      background: rgba(5,7,18,.72); color: #e2e8f0;
+      border: 1px solid rgba(34,211,238,.28);
+      border-radius: 8px; padding: 8px 10px; margin-top: 4px;
+      font: 13px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+      transition: border-color .2s ease, box-shadow .2s ease;
+    }
+    .siwb select:focus {
+      border-color: rgba(34,211,238,.75);
+      box-shadow: 0 0 0 3px rgba(34,211,238,.16), 0 0 18px rgba(34,211,238,.25);
+      outline: none;
+    }
+    .siwb select option { background: #0a0e1a; color: #e2e8f0; }
+    .siwb .modelrow { display: block; margin: 8px 0; color: #94a3b8; font-size: 12px; }
+    .siwb .modelrow .ctl { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+    .siwb .modelrow .ctl select { flex: 1 1 auto; width: auto; min-width: 0; margin-top: 0; }
+    .siwb .modelrow .ctl button { flex: 0 0 auto; }
     .siwb input[type=checkbox] { accent-color: #22d3ee; width: 15px; height: 15px; }
     .siwb .check { display: flex; align-items: center; gap: 7px; color: #cbd5e1; margin: 10px 0; }
     .siwb .hint { display: block; color: #64748b; font-size: 11px; margin: 3px 0 0; }
@@ -992,10 +1010,57 @@ function settingsTab() {
     num("ledger.heartbeat_minutes", "Heartbeat (min)"),
     num("ledger.stale_factor", "Stale factor", "a claim goes stale at 2× the heartbeat"),
   );
+  // LLM model selector — dropdown fed live from the provider's /v1/models.
+  // A text box stays as a fallback so a model can still be set when the
+  // provider is unreachable or lists nothing.
+  const modelSel = h("select", { "aria-label": "LLM model" });
+  const modelCustom = input("text");
+  modelCustom.placeholder = "or type a model id";
+  const modelNote = h("span", { class: "hint" });
+  const modelRefresh = h("button", {
+    type: "button", class: "ghost",
+    title: "reload the model list from the provider",
+  }, "↻");
+  const loadModels = (preselect) => {
+    modelNote.replaceChildren(h("span", { class: "muted" }, "loading models…"));
+    api("/models").then((r) => {
+      const models = r.models || [];
+      modelSel.replaceChildren();
+      if (!models.length) {
+        modelSel.append(h("option", { value: "" }, "— no models found —"));
+      } else {
+        modelSel.append(h("option", { value: "" }, "— select a model —"));
+        for (const mo of models) {
+          modelSel.append(h("option", { value: mo.id },
+            mo.id + (mo.owned_by ? "  ·  " + mo.owned_by : "")));
+        }
+      }
+      const want = (preselect != null ? preselect : "")
+        || modelCustom.value.trim();
+      if (want && [...modelSel.options].some((o) => o.value === want)) {
+        modelSel.value = want;
+      }
+      modelNote.replaceChildren(h("span", { class: "muted" },
+        models.length
+          ? models.length + " model" + (models.length === 1 ? "" : "s")
+            + " · " + (r.source || "")
+          : "the provider returned no models"));
+    }).catch((e) => modelNote.replaceChildren(errBox(e.message)));
+  };
+  modelRefresh.onclick = () =>
+    loadModels(modelCustom.value.trim() || modelSel.value);
+  reg("workflow.model", modelSel);
+  reg("workflow.model_custom", modelCustom);
+
   const wf = h("div", { class: "card" },
     h("h3", {}, "Workflow"),
-    field("LLM model", "workflow.model", input("text", "qwen3.8-27b"),
-      "model id for llm nodes — the local inference server at 127.0.0.1:1234"),
+    h("div", { class: "modelrow" }, "LLM model",
+      h("div", { class: "ctl" }, modelSel, modelRefresh)),
+    h("label", { class: "f" }, "custom id ", modelCustom),
+    modelNote,
+    field("Inference endpoint", "workflow.infer",
+      input("text", "http://127.0.0.1:1234"),
+      "OpenAI-compatible provider — llm nodes and the model list read from it"),
   );
   const gw = h("div", { class: "card" },
     h("h3", {}, "Gateway / OAuth"),
@@ -1019,6 +1084,7 @@ function settingsTab() {
     }
     raw.value = JSON.stringify(s, null, 2);
     rawDirty = false;
+    loadModels(((s.workflow || {}).model) || "");
   }).catch((e) => loadNote.replaceChildren(errBox(e.message)));
 
   const save = h("button", {}, "Save");
@@ -1046,8 +1112,14 @@ function settingsTab() {
         oauth: { port: Number(in0["oauth.port"].value) || 8742 },
         gateway: { outbox: in0["gateway.outbox"].value || "outbox" },
       };
-      const m = in0["workflow.model"].value;
-      if (m) doc.workflow = { model: m };
+      const custom = (modelCustom.value || "").trim();
+      const model = custom || modelSel.value;
+      const infer = (in0["workflow.infer"].value || "").trim();
+      if (model || infer) {
+        doc.workflow = {};
+        if (model) doc.workflow.model = model;
+        if (infer) doc.workflow.infer = infer;
+      }
     }
     save.disabled = true;
     try {
