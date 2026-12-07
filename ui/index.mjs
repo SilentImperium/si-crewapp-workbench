@@ -223,7 +223,7 @@ function style() {
       letter-spacing: .12em; text-transform: uppercase; color: #94a3b8;
     }
     .siwb label.f { display: block; margin: 8px 0; color: #94a3b8; font-size: 12px; }
-    .siwb input[type=text], .siwb input[type=number], .siwb input[type=password] {
+    .siwb input[type=text], .siwb input[type=number] {
       width: 100%; box-sizing: border-box;
       background: rgba(5,7,18,.72); color: #e2e8f0;
       border: 1px solid rgba(34,211,238,.28);
@@ -231,8 +231,7 @@ function style() {
       font: 13px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
       transition: border-color .2s ease, box-shadow .2s ease;
     }
-    .siwb input[type=text]:focus, .siwb input[type=number]:focus,
-    .siwb input[type=password]:focus {
+    .siwb input[type=text]:focus, .siwb input[type=number]:focus {
       border-color: rgba(34,211,238,.75);
       box-shadow: 0 0 0 3px rgba(34,211,238,.16), 0 0 18px rgba(34,211,238,.25);
       outline: none;
@@ -330,9 +329,6 @@ function style() {
     .siwb .inlineform input[type=text] {
       width: 130px; margin: 0; padding: 5px 8px;
     }
-    .siwb .inlineform input[type=password] {
-      width: 280px; margin: 0; padding: 5px 8px;
-    }
     .siwb .chip.dim { color: #94a3b8; background: rgba(148,163,184,.08); border: 1px solid rgba(148,163,184,.3); }
     .siwb .banner .x {
       background: none; border: none; box-shadow: none; color: inherit;
@@ -417,8 +413,7 @@ function style() {
     }
     @media (prefers-reduced-motion: reduce) {
       .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
-      .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text],
-      .siwb input[type=password] { transition: none !important; }
+      .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text] { transition: none !important; }
     }
   `;
   document.head.append(s);
@@ -1389,9 +1384,9 @@ function settingsTab() {
     }
   };
 
-  // Token status + manual install. The token lives in a FILE under the app
-  // data dir (the OAuth callback writes it there); the "Token file" field
-  // above is that file's NAME. Status never shows the token itself.
+  // Token status. The token lives in a FILE under the app data dir (the
+  // device flow writes it there); the "Token file" field above is that
+  // file's NAME. Status never shows the token itself.
   const tokStatus = h("div", { class: "hint" });
   const refreshTok = () => {
     api("/github/token").then((r) => {
@@ -1400,31 +1395,8 @@ function settingsTab() {
             " (", r.bytes, " bytes) at ", h("code", {}, r.path))
         : h("span", { class: "dangerhint" },
             "✗ no token yet — expected at ", h("code", {}, r.path),
-            " — run Authorize (OAuth) or paste one below"));
+            " — click Authorize GitHub to install one"));
     }).catch((e) => tokStatus.replaceChildren(errBox(e.message)));
-  };
-  const tokInp = h("input", {
-    type: "password",
-    placeholder: "paste the token itself",
-    title: "classic ghp_… or fine-grained github_pat_… tokens",
-    "aria-label": "GitHub token to install",
-    autocomplete: "off", spellcheck: "false",
-  });
-  const tokBtn = h("button", {
-    type: "button", class: "ghost",
-    title: "write the token into the token file (the same file OAuth uses)",
-  }, "Install token");
-  tokBtn.onclick = async () => {
-    const v = (tokInp.value || "").trim();
-    if (!v) { banner("paste a token first"); return; }
-    tokBtn.disabled = true;
-    try {
-      await api("/github/token", { method: "POST", body: { token: v } });
-      tokInp.value = "";
-      banner("token installed — it now lives in the token file", "ok");
-      refreshTok();
-    } catch (e) { banner(e.message); }
-    finally { tokBtn.disabled = false; }
   };
 
   // GitHub authorize — device flow (GitHub's documented flow for desktop
@@ -1551,9 +1523,8 @@ function settingsTab() {
     field("Scope", "github.scope", input("text")),
     field("Token file", "github.token_file", input("text"),
       "the NAME of the file (under the app data dir) the token is stored in — "
-      + "OAuth writes it there. NOT the token itself; paste tokens below."),
+      + "Authorize (device flow) writes it there. NOT the token itself."),
     tokStatus,
-    h("div", { class: "inlineform" }, tokInp, tokBtn),
     h("div", { class: "btnrow" }, authBtn),
     devBox,
     h("div", { class: "btnrow" }, identBtn),
