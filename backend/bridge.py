@@ -171,6 +171,10 @@ def github_repo_state(doc, owner, name):
                 return "missing", "github says 404"
             return "unknown", ("no github token — a private repo is "
                                "invisible without one")
+        if e.code in (401, 403):
+            return "unknown", ("github rejected the stored token (HTTP %s) "
+                               "— re-authorize in Settings → GitHub"
+                               % e.code)
         return "unknown", "github returned HTTP %s" % e.code
     except Exception as e:  # noqa: BLE001 — surface, never silent
         return "unknown", str(e)
