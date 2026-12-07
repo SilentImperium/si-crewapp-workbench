@@ -1177,7 +1177,9 @@ function overview() {
       h("h3", {}, "Setup pipeline"),
       pipelineView(st.steps, null),
       h("p", { class: "muted" },
-        "Run individual steps from the Setup tab; the pipeline is idempotent.")))
+        "Run individual steps from the Setup tab; the pipeline is "
+        + "idempotent. git-baseline is re-verified live against GitHub on "
+        + "every view — a stale 'done' can't stick.")))
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
@@ -1242,7 +1244,8 @@ function setup() {
         h("h3", {}, "Setup pipeline"),
         h("p", { class: "muted" },
           "Run steps individually or in order; steps can be toggled off to " +
-          "skip them (idempotent — safe to re-run)."),
+          "skip them (idempotent — safe to re-run). git-baseline's status is " +
+          "verified live against GitHub, not remembered."),
         pipelineView(steps, state.project)),
       h("div", { class: "card formcard" },
         h("h3", {}, "Update project"),

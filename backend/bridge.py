@@ -147,6 +147,35 @@ def ensure_repo(doc, owner, name):
         st, body.get("message", "") if isinstance(body, dict) else "")
 
 
+def github_repo_state(doc, owner, name):
+    """Read-only: does ``owner/name`` exist on GitHub? Returns
+    ("exists" | "missing" | "unknown", reason). "missing" is only
+    trustworthy WITH a token — without one a private repo is
+    indistinguishable from a 404, so that case reports "unknown"."""
+    token = ledger._token(doc)
+    hdr = {"Accept": "application/vnd.github+json",
+           "User-Agent": "si-crewapp-workbench"}
+    if token:
+        hdr["Authorization"] = "token " + token
+    url = "https://api.github.com/repos/%s/%s" % (
+        urllib.parse.quote(owner), urllib.parse.quote(name))
+    try:
+        with urllib.request.urlopen(
+                urllib.request.Request(url, headers=hdr), timeout=10) as r:
+            if r.status == 200:
+                return "exists", "https://github.com/%s/%s" % (owner, name)
+            return "unknown", "github returned HTTP %s" % r.status
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            if token:
+                return "missing", "github says 404"
+            return "unknown", ("no github token — a private repo is "
+                               "invisible without one")
+        return "unknown", "github returned HTTP %s" % e.code
+    except Exception as e:  # noqa: BLE001 — surface, never silent
+        return "unknown", str(e)
+
+
 def eligibility_rules(doc, project):
     label = doc["settings"]["bridge"].get("label", "bead")
     repo = doc["projects"].get(project, {}).get("repo", {})

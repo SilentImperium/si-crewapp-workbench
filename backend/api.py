@@ -217,13 +217,17 @@ def _route(method, path, body=None):
         proj = _STORE.load()["projects"].get(pid)
         if not proj:
             return 404, {"error": "no such project: %s" % pid}
-        return 200, projects.project_state(proj)
+        st = projects.project_state(proj)
+        projects.verify_git_baseline_step(st["steps"], _STORE, proj)
+        return 200, st
     if p.startswith("/projects/") and p.endswith("/setup"):
         pid = p[len("/projects/"):-len("/setup")]
         proj = _STORE.load()["projects"].get(pid)
         if not proj:
             return 404, {"error": "no such project: %s" % pid}
-        return 200, proj["steps"]
+        out = [dict(s) for s in proj["steps"]]
+        projects.verify_git_baseline_step(out, _STORE, proj)
+        return 200, out
     if p.startswith("/projects/") and p.endswith("/setup/run") and m == "POST":
         pid = p[len("/projects/"):-len("/setup/run")]
         step = (body or {}).get("step")

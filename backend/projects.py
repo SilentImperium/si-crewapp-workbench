@@ -11,6 +11,7 @@ import subprocess
 import time
 
 import bridge
+import ledger
 
 CODE_REPO_STEPS = [
     ("git-baseline", "git clone with a GitHub origin remote"),
@@ -332,6 +333,7 @@ def _bootstrap_git(proj, doc):
             return False, ("local git ok%s, but the GitHub repo isn't ready: "
                            "%s" % ((" (%s)" % "; ".join(notes)) if notes
                                    else "", why))
+        _vc_drop(owner, repo)  # GitHub side just changed — stale verify
         notes.append(why)
         if had_head:
             branch = (run("branch", "--show-current").stdout.strip()
@@ -352,6 +354,83 @@ def _bootstrap_git(proj, doc):
             url, target, "; ".join(notes))
     except OSError as e:
         return False, "git bootstrap failed: %s" % e
+
+
+_V_CACHE = {}  # (owner, repo, has_token) -> (ts, status, note); 60s TTL
+
+
+def _vc_drop(owner, repo):
+    """Forget cached verifications for a repo — the GitHub side changed."""
+    for k in [k for k in _V_CACHE if k[0] == owner and k[1] == repo]:
+        del _V_CACHE[k]
+
+
+def _has_commits(path):
+    try:
+        r = subprocess.run(["git", "-C", path, "rev-parse", "--verify",
+                            "HEAD"], capture_output=True, timeout=10)
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001 — no git or git broke: treat as none
+        return False
+
+
+def verify_git_baseline(store, proj, fresh=False):
+    """The setup views must answer 'is this a real repo on GitHub?' — so
+    git-baseline's DISPLAYED status is verified live (GitHub API + local
+    git facts), never the stale stored flag. Read-only; never mutates.
+    Returns (status, note). A 60s in-process cache keeps view re-mounts
+    from bursting the GitHub API; ``fresh`` bypasses and refreshes it."""
+    repo = proj.get("repo") or {}
+    owner, name = repo.get("owner"), repo.get("repo")
+    doc = store.load()
+    key = (owner, name, bool(ledger._token(doc)))
+    hit = None if fresh else _V_CACHE.get(key)
+    if hit is not None and time.time() - hit[0] < 60:
+        return hit[1], hit[2]
+    if not owner or not name:
+        status, note = "needs-run", (
+            "not on GitHub — set the GitHub owner/repo, then run "
+            "git-baseline: I'll create the repo, commit what's on disk and "
+            "push")
+    else:
+        state, why = bridge.github_repo_state(doc, owner, name)
+        url = "https://github.com/%s/%s" % (owner, name)
+        target = "%s/%s" % (owner, name)
+        path = proj.get("path")
+        det = detect(path) if path else None
+        if state == "exists":
+            status = "done"
+            note = "verified live on GitHub: " + url
+            if not path:
+                note += " — no local folder in this project"
+            elif (det.get("github_remote") or "").lower() == target.lower():
+                note += (" — local wired with a baseline commit"
+                         if _has_commits(path) else
+                         " — local wired but nothing committed yet; run the "
+                         "step to commit & push")
+            else:
+                note += (" — local folder not wired to this origin; run the "
+                         "step to wire & push")
+        elif state == "missing":
+            status = "needs-run"
+            note = ("not on GitHub yet — run git-baseline: I'll create the "
+                    "repo, commit what's on disk and push")
+        else:
+            status = "needs-run"
+            note = ("can't confirm GitHub (%s) — run git-baseline to verify "
+                    "or create" % why)
+    _V_CACHE[key] = (time.time(), status, note)
+    return status, note
+
+
+def verify_git_baseline_step(steps, store, proj, fresh=False):
+    """In-place: swap the git-baseline entry's status/note for the
+    live-verified truth. The pipeline must never show a stale 'done'."""
+    status, note = verify_git_baseline(store, proj, fresh=fresh)
+    for s in steps:
+        if s.get("id") == "git-baseline":
+            s["status"], s["note"] = status, note
+    return steps
 
 
 def import_project(store, path):
