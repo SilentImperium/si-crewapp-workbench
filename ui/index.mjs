@@ -300,6 +300,43 @@ function style() {
       border: 1px solid rgba(34,211,238,.28); border-radius: 8px; padding: 8px;
       font: 12px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
     }
+    .siwb .chat-msgs {
+      display: flex; flex-direction: column; gap: 8px;
+      max-height: 46vh; min-height: 120px; overflow-y: auto;
+      background: rgba(5,7,18,.5); border: 1px solid rgba(34,211,238,.15);
+      border-radius: 12px; padding: 12px; margin: 8px 0;
+    }
+    .siwb .msg {
+      max-width: 85%; padding: 8px 12px; border-radius: 12px;
+      font-size: 13px; line-height: 1.45;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .siwb .msg.user {
+      align-self: flex-end; background: rgba(34,211,238,.13);
+      border: 1px solid rgba(34,211,238,.4); color: #e0f2fe;
+    }
+    .siwb .msg.assistant {
+      align-self: flex-start; background: rgba(15,23,42,.85);
+      border: 1px solid rgba(148,163,184,.25);
+    }
+    .siwb .msgrow { display: flex; flex-direction: column; gap: 4px; max-width: 92%; }
+    .siwb .toolrow { display: flex; gap: 8px; align-items: baseline; }
+    .siwb .toolchip {
+      flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      border: 1px solid rgba(168,85,247,.5); color: #d8b4fe;
+      background: rgba(168,85,247,.12);
+      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+      white-space: nowrap;
+    }
+    .siwb .toolarg {
+      font-size: 11px; color: #64748b; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; max-width: 42ch;
+    }
+    .siwb .chat-input { display: flex; gap: 8px; align-items: stretch; }
+    .siwb .chat-input textarea { flex: 1 1 auto; resize: vertical; }
+    .siwb .chat-side {
+      display: flex; flex-direction: column; gap: 6px; justify-content: flex-end;
+    }
     @media (prefers-reduced-motion: reduce) {
       .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
       .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text] { transition: none !important; }
@@ -317,7 +354,7 @@ function render() {
 }
 
 function topbar() {
-  const tabs = ["projects", "library", "fleet", "settings"];
+  const tabs = ["projects", "library", "fleet", "foreman", "settings"];
   return h("header", { class: "topbar" },
     h("span", { class: "logo" }, "SI Workbench"),
     h("nav", { "aria-label": "sections" }, tabs.map((t) =>
@@ -334,6 +371,7 @@ function tabView() {
   if (state.tab === "projects") return projectsTab();
   if (state.tab === "library") return libraryTab();
   if (state.tab === "fleet") return fleetTab();
+  if (state.tab === "foreman") return foremanTab();
   return settingsTab();
 }
 
@@ -959,6 +997,133 @@ function fleetTab() {
     mk("Ready", "/fleet/ready"),
     mk("Claimed", "/fleet/claims"),
     mk("Closed", "/fleet/closed"));
+}
+
+function foremanTab() {
+  const msgs = h("div", { class: "chat-msgs", "aria-live": "polite" });
+  const input = h("textarea", {
+    rows: "2", "aria-label": "message the foreman",
+    placeholder: "e.g. what beads are ready? claim one and walk me through it",
+  });
+  const send = h("button", { type: "button" }, "Send");
+  const clearBtn = h("button", { class: "ghost", type: "button" }, "clear");
+  const clearSlot = h("span", {});
+  const status = h("span", { class: "hint" });
+  const errSlot = h("div", {});
+  let current = [];
+  let busy = false;
+
+  const renderMsgs = (list) => {
+    current = list;
+    const names = {};
+    for (const m of list) {
+      for (const tc of m.tool_calls || []) {
+        names[tc.id] = (tc.function || {}).name || "tool";
+      }
+    }
+    if (!list.length) {
+      msgs.replaceChildren(emptyBox(
+        "no conversation yet — say something to the foreman."));
+      return;
+    }
+    const node = (m) => {
+      if (m.role === "user") {
+        return h("div", { class: "msg user" }, m.content || "");
+      }
+      if (m.role === "tool") {
+        return h("div", { class: "toolrow" },
+          h("span", { class: "toolchip" },
+            "⚙ " + (names[m.tool_call_id] || "tool")),
+          h("span", { class: "toolarg", title: m.content || "" },
+            (m.content || "").slice(0, 160)));
+      }
+      const row = h("div", { class: "msgrow left" });
+      if (m.content) {
+        row.append(h("div", { class: "msg assistant" }, m.content));
+      }
+      for (const tc of m.tool_calls || []) {
+        const fn = tc.function || {};
+        let args = fn.arguments || "";
+        try { args = JSON.stringify(JSON.parse(args)); } catch (e) { /* raw */ }
+        row.append(h("div", { class: "toolrow" },
+          h("span", { class: "toolchip" }, "⚙ " + (fn.name || "tool")),
+          h("span", { class: "toolarg", title: args }, args.slice(0, 160))));
+      }
+      return row;
+    };
+    msgs.replaceChildren(...list.map(node));
+    msgs.scrollTop = msgs.scrollHeight;
+  };
+
+  const load = () => {
+    msgs.replaceChildren(loading("conversation"));
+    api("/chat")
+      .then((c) => renderMsgs(c.messages || []))
+      .catch((e) => msgs.replaceChildren(errBox(e.message)));
+    api("/settings").then((s) => {
+      const wf = (s || {}).workflow || {};
+      status.textContent = wf.model
+        ? "model: " + wf.model + (wf.infer ? "  ·  " + wf.infer : "")
+        : "no model selected — Settings → Workflow";
+    }).catch(() => {});
+  };
+
+  const doSend = async () => {
+    if (busy) return;
+    const text = input.value.trim();
+    if (!text) return;
+    busy = true;
+    send.disabled = true;
+    input.disabled = true;
+    errSlot.replaceChildren();
+    input.value = "";
+    renderMsgs([...current, { role: "user", content: text }]);
+    msgs.append(h("div", { class: "msg assistant" }, loading("foreman")));
+    msgs.scrollTop = msgs.scrollHeight;
+    try {
+      const r = await api("/chat", { method: "POST", body: { message: text } });
+      renderMsgs(r.messages || []);
+      if (r.tools === false) {
+        errSlot.replaceChildren(h("div", { class: "hint" },
+          "note: this provider does not accept tool calls — chat only."));
+      }
+    } catch (e) {
+      renderMsgs(current);
+      errSlot.replaceChildren(errBox(e.message));
+    } finally {
+      busy = false;
+      send.disabled = false;
+      input.disabled = false;
+      input.focus();
+    }
+  };
+
+  send.onclick = doSend;
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); }
+  });
+  clearBtn.onclick = () => {
+    clearSlot.replaceChildren(confirmRow(
+      "clear the whole conversation?", "clear", async () => {
+        try { await api("/chat/clear", { method: "POST" }); load(); }
+        catch (e) { banner(e.message); }
+      }));
+  };
+
+  load();
+  return h("div", { class: "card" },
+    h("h3", {}, "Foreman"),
+    h("p", { class: "hint" },
+      "The site foreman drives the workbench for you through the provider "
+      + "and model you picked in Settings. It reads state before acting, and "
+      + "only approves when you explicitly say so."),
+    status,
+    msgs,
+    errSlot,
+    h("div", { class: "chat-input" },
+      input,
+      h("div", { class: "chat-side" }, send, clearBtn)),
+    clearSlot);
 }
 
 function settingsTab() {

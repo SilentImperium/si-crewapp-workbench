@@ -33,6 +33,7 @@ DEFAULT_DOC = {
     "beads": {},
     "workflow_runs": {},
     "library": {"items": {}, "loadouts": {}, "snapshots": []},
+    "chat": {"messages": []},   # foreman conversation (OpenAI message shape)
     "oauth": {},
 }
 

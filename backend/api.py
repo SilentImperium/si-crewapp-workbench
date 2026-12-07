@@ -17,6 +17,7 @@ import bridge
 import library
 import emitters
 import workflow
+import foreman
 from store import Store
 
 _STORE = None
@@ -81,6 +82,19 @@ def _route(method, path, body=None):
             return 200, workflow.list_models(_STORE)
         except RuntimeError as e:
             return 502, {"error": str(e)}
+
+    # --- foreman chat (tool-calling loop over this route table) -------------
+    if p == "/chat" and m == "GET":
+        return 200, foreman.get_messages(_STORE)
+    if p == "/chat" and m == "POST":
+        try:
+            return 200, foreman.handle(_STORE, body or {}, dispatch)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        except RuntimeError as e:
+            return 502, {"error": str(e)}
+    if p == "/chat/clear" and m == "POST":
+        return 200, foreman.clear(_STORE)
 
     # --- projects ---------------------------------------------------------
     if p == "/projects" and m == "GET":
