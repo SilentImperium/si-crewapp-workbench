@@ -26,7 +26,8 @@ let projCache = null;        // last /projects fetch — client-side filter/sort
 let projListEl = null;       // the projects-tab list container
 
 let root = null;
-let mainEl = null;           // main column (topbar + view) — banners prepend here
+let mainEl = null;           // scrolling body column — banners prepend here
+let workspaceEl = null;      // the workspace row (body + foreman) — panel is docked here
 let foremanPanel = null;     // the persistent foreman panel — built once, survives re-renders
 let foremanRefresh = null;   // re-syncs the conversation when the panel re-opens
 
@@ -186,8 +187,9 @@ function style() {
       to   { opacity: 1; transform: translateY(0); }
     }
     .siwb {
-      min-height: 100%;
-      display: flex; gap: 18px;
+      height: 100%;
+      box-sizing: border-box;
+      display: flex; flex-direction: column; gap: 0;
       background-color: #05060f;
       background-image:
         radial-gradient(1200px 620px at 18% -8%, rgba(34,211,238,.16), transparent 62%),
@@ -199,9 +201,10 @@ function style() {
       color: #e2e8f0;
       font: 14px/1.5 system-ui, sans-serif;
       padding: 18px;
+      overflow: hidden;
       animation: siwb-fade-up .55s cubic-bezier(.22,1,.36,1) both;
     }
-    .siwb .topbar { display: flex; gap: 8px; align-items: center; margin-bottom: 18px; }
+    .siwb .topbar { display: flex; gap: 8px; align-items: center; margin-bottom: 18px; flex: 0 0 auto; }
     .siwb .logo {
       font-weight: 800; font-size: 18px; margin-right: 10px; color: #a5f3fc;
       text-shadow: 0 0 10px rgba(34,211,238,.7), 0 0 22px rgba(34,211,238,.35);
@@ -216,7 +219,8 @@ function style() {
       color: #a5f3fc; background: rgba(34,211,238,.12);
       border-color: rgba(34,211,238,.5); box-shadow: 0 0 14px rgba(34,211,238,.25);
     }
-    .siwb .maincol { flex: 1 1 auto; min-width: 0; }
+    .siwb .workspace { flex: 1 1 auto; display: flex; gap: 18px; min-height: 0; }
+    .siwb .maincol { flex: 1 1 auto; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
     .siwb .foreman-toggle { margin-left: auto; white-space: nowrap; }
     .siwb .subbar { display: flex; gap: 6px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
     .siwb .pid {
@@ -366,7 +370,8 @@ function style() {
     .siwb tr:focus-visible { outline: 2px solid rgba(34,211,238,.6); outline-offset: -2px; }
     .siwb th[scope=col] { color: #67e8f9; }
     @media (max-width: 760px) {
-      .siwb { padding: 12px; gap: 10px; }
+      .siwb { padding: 12px; }
+      .siwb .workspace { gap: 10px; }
       .siwb .topbar { flex-wrap: wrap; }
       .siwb .cards .card { flex: 1 1 100%; }
       .siwb .subbar .pid { margin-left: 0; width: 100%; }
@@ -424,12 +429,11 @@ function style() {
     .siwb .chat-side {
       display: flex; flex-direction: column; gap: 6px; justify-content: flex-end;
     }
-    /* --- foreman side panel: persistent, sticky, drag-resizable --------- */
+    /* --- foreman side panel: persistent, docked full-height, drag-resizable */
     .siwb .foreman {
-      position: sticky; top: 18px; align-self: flex-start;
       flex: 0 0 auto; width: var(--foreman-w, 380px);
       min-width: 300px; max-width: 640px;
-      height: calc(100vh - 36px);
+      align-self: stretch;
       display: flex; flex-direction: column;
       background: rgba(5,7,18,.85);
       border: 1px solid rgba(34,211,238,.28);
@@ -471,7 +475,6 @@ function style() {
     /* narrow screens: keep side-by-side but shrink so main content survives */
     @media (max-width: 760px) {
       .siwb .foreman {
-        top: 12px; height: calc(100vh - 24px);
         width: min(var(--foreman-w, 380px), 55vw); min-width: 220px;
       }
     }
@@ -589,12 +592,17 @@ function style() {
 
 // --- views ------------------------------------------------------------------
 function render() {
-  mainEl = h("div", { class: "maincol" }, topbar(),
+  // App shell: a pinned topbar over a workspace row. The workspace holds the
+  // scrolling body (maincol) and the persistent foreman panel, which stretches
+  // to the full workspace height — flush with the window bottom, never scrolls.
+  workspaceEl = h("div", { class: "workspace" });
+  mainEl = h("div", { class: "maincol" },
     state.project ? projectView() : tabView());
-  root.replaceChildren(mainEl);
+  workspaceEl.append(mainEl);
+  root.replaceChildren(topbar(), workspaceEl);
   // the foreman panel is persistent: re-attach it (never rebuilt here) so the
   // conversation, scroll position and draft input survive view switches
-  if (state.foremanOpen) root.append(foremanPanelEl());
+  if (state.foremanOpen) workspaceEl.append(foremanPanelEl());
 }
 
 function foremanPanelEl() {
@@ -606,7 +614,7 @@ function toggleForeman() {
   state.foremanOpen = !state.foremanOpen;
   try { localStorage.setItem("siwb-foreman-open", state.foremanOpen ? "1" : "0"); } catch {}
   if (state.foremanOpen) {
-    root.append(foremanPanelEl());
+    (workspaceEl || root).append(foremanPanelEl());
     if (foremanRefresh) foremanRefresh(); // re-sync the conversation on re-open
   } else if (foremanPanel) {
     foremanPanel.remove();
@@ -2226,7 +2234,7 @@ export default function WorkbenchApp() {
         mount(node);
       }
     },
-    style: { height: "100%", overflow: "auto" },
+    style: { height: "100%", overflow: "hidden" },
   });
 }
 
