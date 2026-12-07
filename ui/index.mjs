@@ -15,6 +15,14 @@ try {
   const w = Number(localStorage.getItem("siwb-foreman-width"));
   if (w >= 300 && w <= 640) savedForemanW = w;
 } catch {}
+let foremanW = savedForemanW;   // live panel width; re-applied to root on every render
+// per-view scroll memory (ratio 0..1): survives tab switches, re-mounts, reloads
+let scrollMemo = {};
+try {
+  const m = JSON.parse(localStorage.getItem("siwb-scroll"));
+  if (m && typeof m === "object") scrollMemo = m;
+} catch {}
+let scrollMemoTimer = null;
 const state = {
   tab: "projects", project: null, subtab: "overview",
   projForm: null,            // null | "new" | "import" — form sub-view
@@ -598,12 +606,62 @@ function render() {
   workspaceEl = h("div", { class: "workspace" });
   mainEl = h("div", { class: "maincol" },
     state.project ? projectView() : tabView());
+  mainEl.addEventListener("scroll", onBodyScroll, { passive: true });
   workspaceEl.append(mainEl);
   root.replaceChildren(topbar(), workspaceEl);
+  applyForemanW(); // re-assert the width on whatever root node we now have
   // the foreman panel is persistent: re-attach it (never rebuilt here) so the
   // conversation, scroll position and draft input survive view switches
   if (state.foremanOpen) workspaceEl.append(foremanPanelEl());
+  restoreScroll();
+  // async views (the project list etc.) land a frame later: give the memo a
+  // second chance once content settles, unless the user moved in the meantime
+  setTimeout(restoreScrollSoft, 600);
 }
+
+/** Width: foremanW -> root inline var -> localStorage. */
+function applyForemanW() {
+  if (root) root.style.setProperty("--foreman-w", foremanW + "px");
+}
+function saveForemanW() {
+  try { localStorage.setItem("siwb-foreman-width", String(foremanW)); } catch {}
+}
+
+/** Scroll memory: where in each view the body was, as a ratio of max scroll. */
+function viewKey() {
+  return state.project ? "p:" + state.project : "t:" + state.tab;
+}
+function onBodyScroll() {
+  const main = mainEl;
+  if (!main) return;
+  const max = main.scrollHeight - main.clientHeight;
+  scrollMemo[viewKey()] = max > 0 ? Math.min(1, main.scrollTop / max) : 0;
+  clearTimeout(scrollMemoTimer);
+  scrollMemoTimer = setTimeout(saveScrollMemo, 250);
+}
+function saveScrollMemo() {
+  try { localStorage.setItem("siwb-scroll", JSON.stringify(scrollMemo)); } catch {}
+}
+function restoreScroll() {
+  const main = mainEl;
+  if (!main) return;
+  const r = scrollMemo[viewKey()];
+  if (r == null) return;
+  const max = main.scrollHeight - main.clientHeight;
+  if (max > 0) main.scrollTop = r * max;
+}
+/** Same, but only if nothing (user or clamp) moved the body in the meantime. */
+function restoreScrollSoft() {
+  const main = mainEl;
+  if (!main) return;
+  const r = scrollMemo[viewKey()];
+  if (r == null) return;
+  const max = main.scrollHeight - main.clientHeight;
+  if (max <= 0) return;
+  const cur = main.scrollTop / max;
+  if (cur < 0.02 || Math.abs(cur - r) < 0.02) main.scrollTop = r * max;
+}
+window.addEventListener("pagehide", saveScrollMemo);
 
 function foremanPanelEl() {
   if (!foremanPanel) foremanPanel = buildForemanPanel();
@@ -671,6 +729,7 @@ function projectsTab() {
       count.textContent = ps.length
         ? ps.length + (ps.length === 1 ? " project" : " projects") : "";
       list.replaceChildren(projectList(ps));
+      restoreScroll(); // the list only just landed: re-apply the memo
     })
     .catch((e) => list.replaceChildren(
       errBox("no backend reachable (" + e.message + ") — start the backend " +
@@ -1699,7 +1758,7 @@ function buildForemanPanel() {
 
   foremanRefresh = load;
   load();
-  root.style.setProperty("--foreman-w", savedForemanW + "px");
+  applyForemanW();
 
   const grip = h("div", {
     class: "grip", role: "separator", "aria-orientation": "vertical", tabindex: "0",
@@ -1732,18 +1791,13 @@ function buildForemanPanel() {
 /** Drag-to-resize for the foreman panel grip (pointer + keyboard). */
 function wireForemanGrip(grip) {
   let dragging = false;
-  let lastW = null; // last width the user asked for (desktop value, survives narrow shrinking)
   const clampW = (w) => Math.max(FOREMAN_W_MIN, Math.min(FOREMAN_W_MAX, Math.round(w)));
-  const curW = () => parseInt(getComputedStyle(foremanPanel).width, 10) || savedForemanW;
+  const curW = () => parseInt(getComputedStyle(foremanPanel).width, 10) || foremanW;
   const setW = (w) => {
-    lastW = clampW(w);
-    root.style.setProperty("--foreman-w", lastW + "px");
+    foremanW = clampW(w); // desktop value, survives narrow shrinking
+    applyForemanW();
   };
-  const save = () => {
-    try {
-      localStorage.setItem("siwb-foreman-width", String(lastW != null ? lastW : savedForemanW));
-    } catch {}
-  };
+  const save = saveForemanW;
   grip.addEventListener("pointerdown", (e) => {
     dragging = true;
     grip.classList.add("drag");
