@@ -1,17 +1,35 @@
 {
   "name": "si-crewapp-workbench",
-  "displayName": "SI Workbench",
   "version": "0.1.0",
-  "description": "Project-oriented workbench for the Kiro Crew factory: project registry, Issue-to-Bead ledger with a 3-leg completion gate, library of reusable items with per-harness config emitters, MCP Foreman surface, and a durable workflow engine. Stdlib-only Python backend.",
+  "displayName": "SI Workbench",
+  "description": "Project-oriented factory workbench for Kiro Crew: project registry, Issue-to-Bead ledger with a 3-leg completion gate (PR merged + CI green + human approval), reusable library with per-harness config emitters, MCP Foreman surface, and a durable workflow engine. Stdlib-only Python backend.",
   "author": "Silent Imperium",
-  "menu": { "icon": "grid", "label": "Workbench" },
-  "ui": { "entry": "ui/index.mjs" },
-  "backend": {
-    "entry": "backend/main.py",
-    "interpreter": "python3",
-    "mode": "gateway",
-    "hmac": true,
-    "env": { "SI_WORKBENCH_DATA": "<app-data-dir>/si-crewapp-workbench" }
+  "iconPath": "assets/icon.png",
+  "minKiroCrewVersion": "0.7.2",
+  "tags": ["factory", "workbench", "ledger", "beads", "library", "workflow", "mcp"],
+  "platform": {
+    "os": ["windows", "linux"]
   },
-  "proxy": { "prefix": "/apps/si-crewapp-workbench/api", "target": "backend" }
+  "ui": {
+    "entry": "index.mjs",
+    "pages": [
+      {
+        "route": "/apps/si-crewapp-workbench",
+        "label": "SI Workbench",
+        "icon": "LayoutGrid"
+      }
+    ]
+  },
+  "backend": {
+    "type": "python",
+    "entryPoint": "backend/main.py",
+    "port": "auto",
+    "healthCheck": "/health"
+  },
+  "permissions": {
+    "api": [
+      "/apps/si-crewapp-workbench/api",
+      "/apps/si-crewapp-workbench/api/*"
+    ]
+  }
 }

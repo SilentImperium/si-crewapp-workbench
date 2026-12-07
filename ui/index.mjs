@@ -1,16 +1,14 @@
 // SI Workbench — v0.1 tab shell (WS1 1a). Plain DOM, zero dependencies.
-// Served in-browser by the Kiro Crew dashboard host; talks to the backend
-// only through the gateway proxy (/apps/<id>/api/*) — no CORS, no direct
-// ports (PLAN §9). For local dev, set window.SI_WORKBENCH_API before load.
+// Kiro Crew page bundle: the host injects React/lucide-react on
+// window.__kirocrew_modules before import and renders the default-exported
+// component. The component mounts this vanilla app into its own container.
+// Talks to the backend only through the gateway proxy
+// (/apps/si-crewapp-workbench/api/*) — no CORS, no direct ports (PLAN §9).
+// For local dev (dev.html), set window.SI_WORKBENCH_API before load.
 const API = window.SI_WORKBENCH_API || "/apps/si-crewapp-workbench/api";
 const state = { tab: "projects", project: null, subtab: "overview" };
 
-let root = document.getElementById("app");
-if (!root) {
-  root = document.createElement("div");
-  root.id = "app";
-  document.body.append(root);
-}
+let root = null;
 
 // --- tiny helpers ----------------------------------------------------------
 const h = (tag, attrs = {}, ...kids) => {
@@ -626,5 +624,31 @@ function settingsTab() {
     }, "Save"));
 }
 
-style();
-render();
+function mount(el) {
+  root = el;
+  style();
+  render();
+}
+
+// Kiro Crew host: the host injects React before import and renders this
+// default export; it mounts the vanilla app into its own container div.
+export default function WorkbenchApp() {
+  const React = window.__kirocrew_modules && window.__kirocrew_modules.react;
+  if (!React) return null; // non-host context: dev auto-mount below handles it
+  return React.createElement("div", {
+    ref: (node) => {
+      if (node && !node.dataset.siMounted) {
+        node.dataset.siMounted = "1";
+        mount(node);
+      }
+    },
+    style: { height: "100%", overflow: "auto" },
+  });
+}
+
+// Local dev (dev.html): mount into #app (or body) on load.
+if (!window.__kirocrew_modules) {
+  let el = document.getElementById("app");
+  if (!el) { el = document.createElement("div"); el.id = "app"; document.body.append(el); }
+  mount(el);
+}

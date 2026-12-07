@@ -30,6 +30,11 @@ read [`PLAN.md`](PLAN.md) top-to-bottom — it is the handoff document.
 python backend/main.py --dev            # API on 127.0.0.1:8731, PKCE loopback :8742
 ```
 
+In Kiro Crew the host spawns the backend itself (host mode, no flags):
+`PORT` is set by the host, routes are served under `/api/*` (the gateway
+prepends it), plus bare `/health`; the data dir defaults to
+`$KIROCREW_HOME/apps/si-crewapp-workbench/data` (override: `SI_WORKBENCH_DATA`).
+
 Then open `dev.html` through any static server (e.g.
 `python -m http.server` in this folder) — it points
 `window.SI_WORKBENCH_API` at the dev server. In Kiro Crew the UI is served
