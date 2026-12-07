@@ -76,6 +76,15 @@ def _route(method, path, body=None):
         _STORE.save(mut)
         return 200, _STORE.load()["settings"]
 
+    # --- github identity discovery (read-only; needs a token) ----------------
+    if p == "/github/identity" and m == "GET":
+        try:
+            return 200, bridge.identity(_STORE)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        except RuntimeError as e:
+            return 502, {"error": str(e)}
+
     # --- provider models (read-only /v1/models passthrough) -----------------
     if p == "/models" and m == "GET":
         try:

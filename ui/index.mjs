@@ -490,6 +490,17 @@ function projectsTab() {
       " Issue Radar (on by default)"),
     h("button", {}, "Create"));
 
+  // prefill the owner field with the settings default owner (editable —
+  // the backend falls back to it on create anyway; this is just UX)
+  const ownerInput = newForm.querySelector('input[name="owner"]');
+  api("/settings").then((s) => {
+    const dflt = (((s.github || {}).default_owner) || "").trim();
+    if (dflt && ownerInput && !ownerInput.value) {
+      ownerInput.value = dflt;
+      ownerInput.placeholder = "default owner: " + dflt;
+    }
+  }).catch(() => {});
+
   const importForm = h("form", {
     class: "card",
     onsubmit: async (e) => {
@@ -1317,16 +1328,57 @@ function settingsTab() {
         + "Gateway / OAuth and update the callback URL on GitHub to match."),
     );
   };
+  // GitHub identity discovery — needs a token; the chips set the default
+  // owner used when creating/importing projects without an explicit one.
+  const identBox = h("div", {});
+  const identBtn = h("button", {
+    type: "button", class: "ghost",
+    title: "GET /user + /user/orgs with the stored token (read-only)",
+  }, "Discover GitHub identity");
+  identBtn.onclick = async () => {
+    identBtn.disabled = true;
+    identBox.replaceChildren(h("span", { class: "muted" }, "discovering…"));
+    try {
+      const r = await api("/github/identity");
+      const owners = [r.login].concat(r.orgs || []).filter(Boolean);
+      identBox.replaceChildren(
+        h("p", { class: "muted", style: "margin:8px 0 6px" },
+          "signed in as ", h("b", {}, r.login || "?"),
+          r.name && r.name !== r.login ? " (" + r.name + ")" : "",
+          " — click an owner to make it the default:"),
+        h("div", { class: "btnrow" }, ...owners.map((o) => h("button", {
+          type: "button", class: "ghost", title: "use " + o + " as default owner",
+          onclick: () => {
+            const el = in0["github.default_owner"];
+            el.value = o;
+            // route through the registered input handler so the form stays
+            // the source of truth (rawDirty resets like any typed edit)
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            banner("default owner → " + o + " — press Save to keep it", "ok");
+          },
+        }, o))));
+    } catch (e) {
+      identBox.replaceChildren(errBox(e.message));
+    } finally {
+      identBtn.disabled = false;
+    }
+  };
+
   const gh = h("div", { class: "card" },
     h("h3", {}, "GitHub"),
     field("Client ID", "github.client_id", input("text", "BYO — register a GitHub OAuth App"),
       "OAuth App client id (repo scope). Leave blank to use the shipped default."),
     field("Scope", "github.scope", input("text")),
     field("Token file", "github.token_file", input("text")),
+    field("Default owner", "github.default_owner",
+      input("text", "your GitHub login or an org"),
+      "fallback owner when creating/importing a project without one"),
     num("github.poll_minutes", "Poll interval (min)"),
     check("github.mock", "Mock mode", "offline: issues/PRs/CI served from <data-dir>/mock-github.json"),
     check("github.no_ci_pass", "no-CI repos pass leg ②", "locked gate behaviour: a repo without CI counts as green"),
     ghNote,
+    h("div", { class: "btnrow" }, identBtn),
+    identBox,
   );
   const ld = h("div", { class: "card" },
     h("h3", {}, "Ledger"),
@@ -1429,6 +1481,7 @@ function settingsTab() {
           client_id: in0["github.client_id"].value,
           scope: in0["github.scope"].value || "repo",
           token_file: in0["github.token_file"].value || "github-token",
+          default_owner: (in0["github.default_owner"].value || "").trim(),
           poll_minutes: Number(in0["github.poll_minutes"].value) || 5,
           mock: in0["github.mock"].checked,
           no_ci_pass: in0["github.no_ci_pass"].checked,

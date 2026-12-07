@@ -73,9 +73,15 @@ TOOLS = [
     _fn("list_projects", "List all projects.", {}),
     _fn("get_project", "One project's full record.",
         {"project": _S}, ("project",)),
-    _fn("create_project", "Create a project (id is derived from the name).",
+    _fn("create_project",
+        "Create a project (id is derived from the name). With no owner "
+        "given, the settings default owner (github.default_owner) is used "
+        "when set.",
         {"name": _S, "owner": _S, "repo": _S, "path": _S, "type": _S},
         ("name",)),
+    _fn("github_identity",
+        "Discover the authenticated GitHub user and the organisations they "
+        "belong to, using the stored token (read-only; needs a token).", {}),
     _fn("update_project",
         "Merge fields into an existing project record (path, owner, repo, "
         "baseline, crew) — fixes a project in place; never delete/recreate.",
@@ -258,6 +264,8 @@ def _execute(name, args, dispatch):
         spec = {k: a[k] for k in ("name", "owner", "repo", "path", "type")
                 if a.get(k)}
         return dispatch("POST", "/projects", spec)
+    if name == "github_identity":
+        return dispatch("GET", "/github/identity")
     if name == "update_project":
         pid = a.get("project") or ""
         if not pid:

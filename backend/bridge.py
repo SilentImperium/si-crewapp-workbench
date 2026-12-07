@@ -46,6 +46,40 @@ def _real_issues(store, data_dir, pid):
         return [], "issue list failed: %s" % e
 
 
+def identity(store):
+    """Discover the authenticated GitHub user and their organisations with
+    the stored token (GET /user + GET /user/orgs — read-only). No token ->
+    ValueError (the route turns it into a 400 with the authorize hint);
+    API failures -> RuntimeError (route maps to 502). Never caches: the
+    org list is fetched fresh so Settings always reflects reality."""
+    doc = store.load()
+    token = ledger._token(doc)
+    if not token:
+        raise ValueError("no github token — authorize in Settings first "
+                         "(GitHub card → Client ID + OAuth)")
+    hdr = {"Authorization": "token " + token,
+           "Accept": "application/vnd.github+json",
+           "User-Agent": "si-crewapp-workbench"}
+
+    def _get(url):
+        req = urllib.request.Request(url, headers=hdr)
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read())
+        except Exception as e:  # noqa: BLE001 — surface, never swallow
+            raise RuntimeError("github api failed: %s" % e)
+
+    me = _get("https://api.github.com/user")
+    orgs = _get("https://api.github.com/user/orgs?per_page=100")
+    login = (me.get("login") or "").strip()
+    return {
+        "login": login,
+        "name": (me.get("name") or "").strip() or login,
+        "orgs": [(o.get("login") or "").strip() for o in orgs
+                 if (o.get("login") or "").strip()],
+    }
+
+
 def eligibility_rules(doc, project):
     label = doc["settings"]["bridge"].get("label", "bead")
     repo = doc["projects"].get(project, {}).get("repo", {})

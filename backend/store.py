@@ -16,6 +16,7 @@ DEFAULT_DOC = {
             "client_id": "",              # shipped default; BYO override
             "scope": "repo",
             "token_file": "github-token", # 0600 under the app data dir
+            "default_owner": "",          # fallback owner for new projects
             "no_ci_pass": True,           # locked: no-CI repos pass leg ②
             "poll_minutes": 5,
             "mock": False,

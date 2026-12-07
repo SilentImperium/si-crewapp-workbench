@@ -83,6 +83,13 @@ def detect(path):
     return r
 
 
+def _default_owner(doc):
+    """The settings-level default GitHub owner, if any — used when a new
+    project is created/imported without an explicit owner."""
+    gh = (doc.get("settings") or {}).get("github") or {}
+    return (gh.get("default_owner") or "").strip()
+
+
 def create_project(store, spec):
     name = (spec.get("name") or "").strip()
     if not name:
@@ -92,12 +99,14 @@ def create_project(store, spec):
     def mut(doc):
         if pid in doc["projects"]:
             raise KeyError(pid)
+        # explicit owner wins; otherwise fall back to the settings default
+        owner = (spec.get("owner") or "").strip() or _default_owner(doc)
         doc["projects"][pid] = {
             "id": pid,
             "name": name,
             "type": spec.get("type", "code-repo"),
             "path": spec.get("path", ""),
-            "repo": {"owner": spec.get("owner", ""),
+            "repo": {"owner": owner,
                      "repo": spec.get("repo", ""),
                      "baseline": spec.get("baseline") or "main"},
             "radar": {"crew": spec.get("crew", ""),
