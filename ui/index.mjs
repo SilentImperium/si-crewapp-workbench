@@ -2,7 +2,7 @@
 // Served in-browser by the Kiro Crew dashboard host; talks to the backend
 // only through the gateway proxy (/apps/<id>/api/*) — no CORS, no direct
 // ports (PLAN §9). For local dev, set window.SI_WORKBENCH_API before load.
-const API = window.SI_WORKBENCH_API || "/apps/si-workbench/api";
+const API = window.SI_WORKBENCH_API || "/apps/si-crewapp-workbench/api";
 const state = { tab: "projects", project: null, subtab: "overview" };
 
 let root = document.getElementById("app");

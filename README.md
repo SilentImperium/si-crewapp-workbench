@@ -34,7 +34,7 @@ Then open `dev.html` through any static server (e.g.
 `python -m http.server` in this folder) — it points
 `window.SI_WORKBENCH_API` at the dev server. In Kiro Crew the UI is served
 by the dashboard host and talks to the backend only via the gateway proxy
-`/apps/si-workbench/api/*` (same-origin, no CORS, no self-managed port).
+`/apps/si-crewapp-workbench/api/*` (same-origin, no CORS, no self-managed port).
 
 Stdlib-only Python — no dependencies, runs in the gateway's scrubbed env.
 
