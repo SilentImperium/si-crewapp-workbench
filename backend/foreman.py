@@ -73,6 +73,12 @@ TOOLS = [
     _fn("create_project", "Create a project (id is derived from the name).",
         {"name": _S, "owner": _S, "repo": _S, "path": _S, "type": _S},
         ("name",)),
+    _fn("update_project",
+        "Merge fields into an existing project record (path, owner, repo, "
+        "baseline, crew) — fixes a project in place; never delete/recreate.",
+        {"project": _S, "path": _S, "owner": _S, "repo": _S,
+         "baseline": _S, "crew": _S},
+        ("project",)),
     _fn("list_beads", "Work items (beads), optionally filtered by project.",
         {"project": _S}),
     _fn("bead_action",
@@ -239,6 +245,17 @@ def _execute(name, args, dispatch):
         spec = {k: a[k] for k in ("name", "owner", "repo", "path", "type")
                 if a.get(k)}
         return dispatch("POST", "/projects", spec)
+    if name == "update_project":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        patch = {k: a[k] for k in ("path", "owner", "repo", "baseline", "crew")
+                 if a.get(k) is not None}
+        if not patch:
+            return 400, {"error": "nothing to update "
+                                  "(path/owner/repo/baseline/crew)"}
+        return dispatch("POST",
+                        "/projects/%s/update" % urllib.parse.quote(pid), patch)
     if name == "list_beads":
         return dispatch("GET", "/ledger/beads" + qs)
     if name == "bead_action":

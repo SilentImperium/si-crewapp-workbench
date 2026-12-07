@@ -154,6 +154,14 @@ def _route(method, path, body=None):
             return 200, _STORE.save(mut)
         except ValueError as e:
             return 404, {"error": str(e)}
+    if p.startswith("/projects/") and p.endswith("/update") and m == "POST":
+        pid = p[len("/projects/"):-len("/update")]
+        try:
+            return 200, projects.update_project(_STORE, pid, body or {})
+        except KeyError:
+            return 404, {"error": "no such project: %s" % pid}
+        except ValueError as e:
+            return 400, {"error": str(e)}
     if p.startswith("/projects/"):
         pid = p[len("/projects/"):]
         proj = _STORE.load()["projects"].get(pid)

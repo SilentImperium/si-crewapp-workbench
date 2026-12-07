@@ -515,8 +515,9 @@ function projectView() {
 
 function overview() {
   const box = h("div", { class: "card" }, loading("state"));
-  api(`/projects/${state.project}/state`)
-    .then((st) => box.replaceChildren(
+  Promise.all([api(`/projects/${state.project}/state`),
+               api(`/projects/${state.project}`)])
+    .then(([st, proj]) => box.replaceChildren(
       h("h3", {}, "Dependency chips"),
       h("div", { class: "btnrow" }, Object.entries(st.chips).map(([k, v]) =>
         h("span", { class: "chip " + v }, k))),
@@ -532,9 +533,46 @@ function overview() {
                 s.status + (s.note ? " · " + s.note : ""))))))
         : emptyBox("no setup steps yet — import the project to plan them"),
       h("p", { class: "muted" },
-        "Run individual steps from the Setup tab; the pipeline is idempotent.")))
+        "Run individual steps from the Setup tab; the pipeline is idempotent."),
+      h("h3", {}, "Update project"),
+      h("p", { class: "muted" },
+        "Fix the record in place — no recreate needed. With owner+repo set, "
+        + "the git-baseline step will git init the folder and wire the origin "
+        + "remote for you."),
+      updForm(proj)))
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
+}
+
+function updForm(proj) {
+  const f = (name, label, val) =>
+    h("label", { class: "f" }, label + " ",
+      h("input", { type: "text", name, value: val || "" }));
+  return h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      try {
+        await api(`/projects/${state.project}/update`, {
+          method: "POST",
+          body: {
+            path: fd.get("path"), owner: fd.get("owner"), repo: fd.get("repo"),
+            baseline: fd.get("baseline"), crew: fd.get("crew"),
+          },
+        });
+        // render() first, then banner() — render replaces root's children,
+        // so a banner prepended before it would be wiped instantly
+        render();
+        banner("project updated", "ok");
+      } catch (err) { banner(err.message); }
+    },
+  },
+    f("path", "Local folder", proj.path),
+    f("owner", "GitHub owner", proj.repo.owner),
+    f("repo", "GitHub repo", proj.repo.repo),
+    f("baseline", "Baseline", proj.repo.baseline),
+    f("crew", "Crew", proj.radar.crew),
+    h("button", {}, "Save"));
 }
 
 function setup() {

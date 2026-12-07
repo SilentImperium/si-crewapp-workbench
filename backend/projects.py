@@ -6,6 +6,7 @@ plus the v1 ``code-repo`` setup pipeline. Stdlib only.
 import json
 import os
 import re
+import subprocess
 import time
 
 CODE_REPO_STEPS = [
@@ -111,6 +112,80 @@ def create_project(store, spec):
         raise ValueError("project '%s' already exists" % pid)
 
 
+def update_project(store, pid, patch):
+    """Merge allowed fields into an existing project record — a project is
+    fixable in place; it never has to be deleted and recreated."""
+    if not isinstance(patch, dict) or not patch:
+        raise ValueError("patch must be a non-empty object")
+    allowed = {"path", "owner", "repo", "baseline", "crew"}
+    bad = sorted(k for k in patch if k not in allowed)
+    if bad:
+        raise ValueError("unknown field(s): %s (allowed: %s)"
+                         % (", ".join(bad), ", ".join(sorted(allowed))))
+
+    def mut(doc):
+        proj = doc["projects"].get(pid)
+        if not proj:
+            raise KeyError(pid)
+        if "path" in patch:
+            proj["path"] = patch["path"]
+        if "owner" in patch:
+            proj["repo"]["owner"] = patch["owner"]
+        if "repo" in patch:
+            proj["repo"]["repo"] = patch["repo"]
+        if "baseline" in patch:
+            proj["repo"]["baseline"] = patch["baseline"] or "main"
+        if "crew" in patch:
+            proj["radar"]["crew"] = patch["crew"]
+        proj["updated"] = _now()
+        return proj
+
+    return store.save(mut)  # KeyError propagates: route maps it to 404
+
+
+def _bootstrap_git(proj):
+    """git init + origin remote for a folder that isn't a clone yet.
+    Never destructive: init preserves existing files, and an origin remote
+    that already points somewhere else is left untouched (refused, not
+    overwritten). Returns (ok, human note)."""
+    path = proj["path"]
+    owner = proj["repo"]["owner"]
+    repo = proj["repo"]["repo"]
+    url = "https://github.com/%s/%s.git" % (owner, repo)
+    target = "%s/%s" % (owner, repo)
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+
+    def run(*args):
+        return subprocess.run(["git"] + list(args), cwd=path, env=env,
+                              capture_output=True, text=True)
+
+    try:
+        os.makedirs(path, exist_ok=True)
+        det = detect(path)
+        remotes = det.get("remotes") or {}
+        if remotes.get("origin"):
+            # an origin already exists — never clobber it silently
+            if det.get("github_remote") == target:
+                return True, ("git repo ready: origin already %s (%s)"
+                              % (remotes["origin"], target))
+            return False, ("folder already has an origin remote (%s) — "
+                           "refusing to overwrite it; if you mean to point "
+                           "this project there, run: git remote set-url "
+                           "origin %s" % (remotes["origin"], url))
+        r = run("init")
+        if r.returncode != 0:
+            return False, "git init failed: %s" % (
+                (r.stderr or r.stdout or "").strip()[:300])
+        r = run("remote", "add", "origin", url)
+        if r.returncode != 0:
+            return False, "git remote failed: %s" % (
+                (r.stderr or r.stdout or "").strip()[:300])
+        return True, ("git repo ready: origin %s (%s/%s)"
+                      % (url, owner, repo))
+    except OSError as e:
+        return False, "git bootstrap failed: %s" % e
+
+
 def import_project(store, path):
     report = detect(path)
     if report.get("error"):
@@ -183,7 +258,15 @@ def run_step(store, pid, step_id=None):
                 repo = proj["repo"]
                 det = (detect(proj["path"]) if proj.get("path")
                        else {"github_remote": None})
-                if det.get("error"):
+                if (not det.get("github_remote") and proj.get("path")
+                        and repo.get("owner") and repo.get("repo")):
+                    # nothing detected yet but a slug is known: bootstrap
+                    # (a missing folder is not an error here — we create it)
+                    ok, why = _bootstrap_git(proj)
+                    s["status"] = "done" if ok else "failed"
+                    s["note"] = why
+                elif det.get("error"):
+                    # bad path and no slug to bootstrap from: surface verbatim
                     s["status"] = "failed"
                     s["note"] = det["error"]
                 elif det.get("github_remote"):
