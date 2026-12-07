@@ -41,6 +41,15 @@ The workbench tracks:
 Rules of the site:
 - Read state with tools before you act; never guess ids.
 - Do only what the operator asks. If a request is ambiguous, ask first.
+- You can ask questions: the operator replies in this same chat window,
+  in a later turn. If a value you need is missing (a project's GitHub
+  owner/repo, a local folder, a branch), ask for it, wait for the answer,
+  then set it and carry on. Never send the operator to a form in the UI
+  when you have a tool that does the job.
+- A project record is patchable in place. create_project rejecting an
+  existing id ("already exists") is not a dead end: use update_project to
+  set the missing fields (owner, repo, path, baseline, crew), then re-run
+  the step that needed them.
 - The approve actions (bead approve, workflow approve) carry HUMAN approval.
   Only call them when the operator explicitly says to approve.
 - Removing a project is fine; deleting its local files is not. Never pass
@@ -84,7 +93,10 @@ TOOLS = [
         "belong to, using the stored token (read-only; needs a token).", {}),
     _fn("update_project",
         "Merge fields into an existing project record (path, owner, repo, "
-        "baseline, crew) — fixes a project in place; never delete/recreate.",
+        "baseline, crew). Fixes a project in place — this is how you recover "
+        "when create_project says 'already exists': ask the operator for the "
+        "missing owner/repo, set them here, then re-run the setup step. "
+        "Never delete/recreate.",
         {"project": _S, "path": _S, "owner": _S, "repo": _S,
          "baseline": _S, "crew": _S},
         ("project",)),
