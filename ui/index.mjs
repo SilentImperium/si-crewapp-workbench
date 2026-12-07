@@ -327,6 +327,9 @@ function style() {
     .siwb .inlineform input[type=text] {
       width: 130px; margin: 0; padding: 5px 8px;
     }
+    .siwb .inlineform input[type=password] {
+      width: 280px; margin: 0; padding: 5px 8px;
+    }
     .siwb .chip.dim { color: #94a3b8; background: rgba(148,163,184,.08); border: 1px solid rgba(148,163,184,.3); }
     .siwb .banner .x {
       background: none; border: none; box-shadow: none; color: inherit;
@@ -1364,12 +1367,97 @@ function settingsTab() {
     }
   };
 
+  // Token status + manual install. The token lives in a FILE under the app
+  // data dir (the OAuth callback writes it there); the "Token file" field
+  // above is that file's NAME. Status never shows the token itself.
+  const tokStatus = h("div", { class: "hint" });
+  const refreshTok = () => {
+    api("/github/token").then((r) => {
+      tokStatus.replaceChildren(r.present
+        ? h("span", {}, "✓ token present — ", h("code", {}, r.token_file),
+            " (", r.bytes, " bytes) at ", h("code", {}, r.path))
+        : h("span", { class: "dangerhint" },
+            "✗ no token yet — expected at ", h("code", {}, r.path),
+            " — run Authorize (OAuth) or paste one below"));
+    }).catch((e) => tokStatus.replaceChildren(errBox(e.message)));
+  };
+  const tokInp = h("input", {
+    type: "password",
+    placeholder: "paste the token itself (ghp_… / github_pat_…)",
+    "aria-label": "GitHub token to install",
+    autocomplete: "off", spellcheck: "false",
+  });
+  const tokBtn = h("button", {
+    type: "button", class: "ghost",
+    title: "write the token into the token file (the same file OAuth uses)",
+  }, "Install token");
+  tokBtn.onclick = async () => {
+    const v = (tokInp.value || "").trim();
+    if (!v) { banner("paste a token first"); return; }
+    tokBtn.disabled = true;
+    try {
+      await api("/github/token", { method: "POST", body: { token: v } });
+      tokInp.value = "";
+      banner("token installed — it now lives in the token file", "ok");
+      refreshTok();
+    } catch (e) { banner(e.message); }
+    finally { tokBtn.disabled = false; }
+  };
+
+  // OAuth authorize — the PKCE flow's only UI entry point. Opens github.com
+  // (plus a fallback link for popup-blocked webviews) and polls the token
+  // file so the page notices the callback landing.
+  const authLink = h("div", {});
+  const authBtn = h("button", {
+    type: "button", class: "ghost",
+    title: "start PKCE OAuth — the token file is written on callback",
+  }, "Authorize GitHub");
+  authBtn.onclick = async () => {
+    authBtn.disabled = true;
+    try {
+      const r = await api("/oauth/authorize", {
+        method: "POST",
+        body: { port: Number(in0["oauth.port"].value) || 8742 },
+      });
+      authLink.replaceChildren(
+        h("span", { class: "muted" }, "if no tab opened, use the link — "),
+        h("a", { href: r.url, target: "_blank", rel: "noopener" },
+          "open the GitHub authorization link"));
+      try { window.open(r.url, "_blank", "noopener"); } catch (e) { /* link fallback above */ }
+      let tries = 0;
+      const tick = async () => {
+        tries += 1;
+        try {
+          const st = await api("/github/token");
+          if (st.present) {
+            authBtn.disabled = false;
+            banner("GitHub authorized — token installed ✓", "ok");
+            refreshTok();
+            return;
+          }
+        } catch (e) { /* keep polling until the deadline */ }
+        if (tries < 30) setTimeout(tick, 2000);
+        else authBtn.disabled = false;
+      };
+      setTimeout(tick, 2000);
+    } catch (e) {
+      banner(e.message);
+      authBtn.disabled = false;
+    }
+  };
+
   const gh = h("div", { class: "card" },
     h("h3", {}, "GitHub"),
     field("Client ID", "github.client_id", input("text", "BYO — register a GitHub OAuth App"),
       "OAuth App client id (repo scope). Leave blank to use the shipped default."),
     field("Scope", "github.scope", input("text")),
-    field("Token file", "github.token_file", input("text")),
+    field("Token file", "github.token_file", input("text"),
+      "the NAME of the file (under the app data dir) the token is stored in — "
+      + "OAuth writes it there. NOT the token itself; paste tokens below."),
+    tokStatus,
+    h("div", { class: "inlineform" }, tokInp, tokBtn),
+    h("div", { class: "btnrow" }, authBtn),
+    authLink,
     field("Default owner", "github.default_owner",
       input("text", "your GitHub login or an org"),
       "fallback owner when creating/importing a project without one"),
@@ -1466,6 +1554,7 @@ function settingsTab() {
     raw.value = JSON.stringify(s, null, 2);
     rawDirty = false;
     refreshGhNote();
+    refreshTok();
     loadModels(((s.workflow || {}).model) || "");
   }).catch((e) => loadNote.replaceChildren(errBox(e.message)));
 

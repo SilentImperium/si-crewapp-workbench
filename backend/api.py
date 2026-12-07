@@ -85,6 +85,52 @@ def _route(method, path, body=None):
         except RuntimeError as e:
             return 502, {"error": str(e)}
 
+    # --- github token file: status + manual install ---------------------------
+    # The token lives in a FILE under the app data dir (the OAuth callback
+    # writes it there too); the "Token file" setting is that file's NAME.
+    # These routes never read or return the token itself.
+    def _token_file_name(doc):
+        tf = ((doc.get("settings", {}).get("github", {}) or {})
+              .get("token_file") or "").strip() or "github-token"
+        if os.sep in tf or (os.altsep and os.altsep in tf) \
+                or os.path.isabs(tf) or ":" in tf[:2]:
+            raise ValueError("token_file must be a plain filename "
+                             "(e.g. github-token) — it names the file the "
+                             "token is stored under; it is not the token. "
+                             "Paste tokens with Settings → GitHub → "
+                             "Install token.")
+        return tf
+
+    if p == "/github/token" and m == "GET":
+        try:
+            tf = _token_file_name(_STORE.load())
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        path = os.path.join(_DATA_DIR, tf)
+        present = os.path.exists(path)
+        return 200, {"present": present, "token_file": tf, "path": path,
+                     "bytes": os.path.getsize(path) if present else 0}
+    if p == "/github/token" and m == "POST":
+        tok = ((body or {}).get("token") or "").strip()
+        if not tok:
+            return 400, {"error": "token required — paste the token itself "
+                                  "here, not into the Token file field"}
+        try:
+            tf = _token_file_name(_STORE.load())
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        path = os.path.join(_DATA_DIR, tf)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(tok)
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass  # Windows has no meaningful chmod; the data dir is private
+            return 200, {"ok": True, "path": path}
+        except OSError as e:
+            return 500, {"error": "could not write the token file: %s" % e}
+
     # --- provider models (read-only /v1/models passthrough) -----------------
     if p == "/models" and m == "GET":
         try:

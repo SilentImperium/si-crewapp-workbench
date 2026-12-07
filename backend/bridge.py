@@ -55,8 +55,10 @@ def identity(store):
     doc = store.load()
     token = ledger._token(doc)
     if not token:
-        raise ValueError("no github token — authorize in Settings first "
-                         "(GitHub card → Client ID + OAuth)")
+        raise ValueError("no github token — Settings → GitHub: run "
+                         "'Authorize GitHub' (OAuth) or paste one into "
+                         "'Install token' (the Token file field is the "
+                         "file's NAME, not the token)")
     hdr = {"Authorization": "token " + token,
            "Accept": "application/vnd.github+json",
            "User-Agent": "si-crewapp-workbench"}
