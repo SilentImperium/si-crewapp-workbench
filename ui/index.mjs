@@ -8,16 +8,27 @@
 const API = window.SI_WORKBENCH_API || "/apps/si-crewapp-workbench/api";
 let savedProjMode = "grid";
 try { savedProjMode = localStorage.getItem("siwb-proj-mode") === "table" ? "table" : "grid"; } catch {}
+let savedForemanOpen = true; // the panel starts open until the user says otherwise
+try { savedForemanOpen = localStorage.getItem("siwb-foreman-open") !== "0"; } catch {}
+let savedForemanW = 380;
+try {
+  const w = Number(localStorage.getItem("siwb-foreman-width"));
+  if (w >= 300 && w <= 640) savedForemanW = w;
+} catch {}
 const state = {
   tab: "projects", project: null, subtab: "overview",
   projForm: null,            // null | "new" | "import" — form sub-view
   projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
   projFilter: "all", projSort: "updated", projQuery: "",
+  foremanOpen: savedForemanOpen, // docked side panel — persisted in localStorage
 };
 let projCache = null;        // last /projects fetch — client-side filter/sort
 let projListEl = null;       // the projects-tab list container
 
 let root = null;
+let mainEl = null;           // main column (topbar + view) — banners prepend here
+let foremanPanel = null;     // the persistent foreman panel — built once, survives re-renders
+let foremanRefresh = null;   // re-syncs the conversation when the panel re-opens
 
 // --- tiny helpers ----------------------------------------------------------
 const h = (tag, attrs = {}, ...kids) => {
@@ -55,7 +66,7 @@ function banner(msg, kind = "error") {
       class: "x", "aria-label": "dismiss", title: "dismiss",
       onclick: () => el.remove(),
     }, "×"));
-  root.prepend(el);
+  (mainEl || root).prepend(el);
   setTimeout(() => el.remove(), 6000);
 }
 
@@ -176,6 +187,7 @@ function style() {
     }
     .siwb {
       min-height: 100%;
+      display: flex; gap: 18px;
       background-color: #05060f;
       background-image:
         radial-gradient(1200px 620px at 18% -8%, rgba(34,211,238,.16), transparent 62%),
@@ -204,6 +216,8 @@ function style() {
       color: #a5f3fc; background: rgba(34,211,238,.12);
       border-color: rgba(34,211,238,.5); box-shadow: 0 0 14px rgba(34,211,238,.25);
     }
+    .siwb .maincol { flex: 1 1 auto; min-width: 0; }
+    .siwb .foreman-toggle { margin-left: auto; white-space: nowrap; }
     .siwb .subbar { display: flex; gap: 6px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
     .siwb .pid {
       margin-left: auto; color: #67e8f9; font-size: 12px;
@@ -352,7 +366,7 @@ function style() {
     .siwb tr:focus-visible { outline: 2px solid rgba(34,211,238,.6); outline-offset: -2px; }
     .siwb th[scope=col] { color: #67e8f9; }
     @media (max-width: 760px) {
-      .siwb { padding: 12px; }
+      .siwb { padding: 12px; gap: 10px; }
       .siwb .topbar { flex-wrap: wrap; }
       .siwb .cards .card { flex: 1 1 100%; }
       .siwb .subbar .pid { margin-left: 0; width: 100%; }
@@ -409,6 +423,57 @@ function style() {
     .siwb .chat-input textarea { flex: 1 1 auto; resize: vertical; }
     .siwb .chat-side {
       display: flex; flex-direction: column; gap: 6px; justify-content: flex-end;
+    }
+    /* --- foreman side panel: persistent, sticky, drag-resizable --------- */
+    .siwb .foreman {
+      position: sticky; top: 18px; align-self: flex-start;
+      flex: 0 0 auto; width: var(--foreman-w, 380px);
+      min-width: 300px; max-width: 640px;
+      height: calc(100vh - 36px);
+      display: flex; flex-direction: column;
+      background: rgba(5,7,18,.85);
+      border: 1px solid rgba(34,211,238,.28);
+      border-radius: 16px;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 0 24px rgba(34,211,238,.14), inset 0 0 16px rgba(34,211,238,.04);
+      overflow: hidden;
+    }
+    .siwb .foreman .grip {
+      position: absolute; left: 0; top: 0; bottom: 0; width: 7px;
+      cursor: col-resize; z-index: 5; touch-action: none;
+    }
+    .siwb .foreman .grip::after {
+      content: ""; position: absolute; left: 2px; top: 14px; bottom: 14px; width: 2px;
+      border-radius: 2px; background: rgba(34,211,238,.22);
+      transition: background .2s ease;
+    }
+    .siwb .foreman .grip:hover::after,
+    .siwb .foreman .grip.drag::after { background: rgba(34,211,238,.75); }
+    .siwb .foreman .grip:focus-visible { outline: 2px solid rgba(34,211,238,.8); outline-offset: -2px; }
+    .siwb .foreman .fhead { display: flex; align-items: center; gap: 8px; padding: 12px 14px 4px; }
+    .siwb .foreman .fhead h3 {
+      margin: 0; flex: 1 1 auto; font-size: 11px; font-weight: 700;
+      letter-spacing: .14em; text-transform: uppercase; color: #67e8f9;
+    }
+    .siwb .foreman .fclose {
+      background: none; border: none; box-shadow: none; color: #94a3b8;
+      font-size: 16px; line-height: 1; padding: 2px 6px; margin: 0; cursor: pointer;
+    }
+    .siwb .foreman .fclose:hover { color: #e2e8f0; }
+    .siwb .foreman .fdesc, .siwb .foreman .fstat { padding: 0 14px; margin: 0 0 6px; font-size: 12px; }
+    .siwb .foreman .chat-msgs {
+      flex: 1 1 auto; max-height: none; min-height: 80px; margin: 4px 12px 8px;
+    }
+    .siwb .foreman .ferr:not(:empty),
+    .siwb .foreman .fclear:not(:empty) { padding: 0 12px 8px; }
+    .siwb .foreman .chat-input { padding: 0 12px 12px; }
+    .siwb .foreman .chat-input textarea { resize: none; }
+    /* narrow screens: keep side-by-side but shrink so main content survives */
+    @media (max-width: 760px) {
+      .siwb .foreman {
+        top: 12px; height: calc(100vh - 24px);
+        width: min(var(--foreman-w, 380px), 55vw); min-width: 220px;
+      }
     }
     .siwb .ghnote {
       border: 1px dashed rgba(34,211,238,.25); border-radius: 10px;
@@ -516,7 +581,7 @@ function style() {
     .siwb .formcard { max-width: 780px; }
     @media (prefers-reduced-motion: reduce) {
       .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
-      .siwb .card, .siwb .projcard, .siwb .tab, .siwb button, .siwb input[type=text], .siwb .pfill { transition: none !important; }
+      .siwb .card, .siwb .projcard, .siwb .tab, .siwb button, .siwb input[type=text], .siwb .pfill, .siwb .foreman .grip::after { transition: none !important; }
     }
   `;
   document.head.append(s);
@@ -524,14 +589,37 @@ function style() {
 
 // --- views ------------------------------------------------------------------
 function render() {
-  root.replaceChildren(
-    topbar(),
-    state.project ? projectView() : tabView(),
-  );
+  mainEl = h("div", { class: "maincol" }, topbar(),
+    state.project ? projectView() : tabView());
+  root.replaceChildren(mainEl);
+  // the foreman panel is persistent: re-attach it (never rebuilt here) so the
+  // conversation, scroll position and draft input survive view switches
+  if (state.foremanOpen) root.append(foremanPanelEl());
+}
+
+function foremanPanelEl() {
+  if (!foremanPanel) foremanPanel = buildForemanPanel();
+  return foremanPanel;
+}
+
+function toggleForeman() {
+  state.foremanOpen = !state.foremanOpen;
+  try { localStorage.setItem("siwb-foreman-open", state.foremanOpen ? "1" : "0"); } catch {}
+  if (state.foremanOpen) {
+    root.append(foremanPanelEl());
+    if (foremanRefresh) foremanRefresh(); // re-sync the conversation on re-open
+  } else if (foremanPanel) {
+    foremanPanel.remove();
+  }
+  const btn = root.querySelector(".foreman-toggle");
+  if (btn) {
+    btn.classList.toggle("on", state.foremanOpen);
+    btn.setAttribute("aria-pressed", String(state.foremanOpen));
+  }
 }
 
 function topbar() {
-  const tabs = ["projects", "library", "fleet", "foreman", "settings"];
+  const tabs = ["projects", "library", "fleet", "settings"];
   return h("header", { class: "topbar" },
     h("span", { class: "logo" }, "SI Workbench"),
     h("nav", { "aria-label": "sections" }, tabs.map((t) =>
@@ -540,15 +628,20 @@ function topbar() {
         type: "button",
         "aria-pressed": String(!state.project && state.tab === t),
         onclick: () => { state.tab = t; state.project = null; state.projForm = null; render(); },
-      }, t)))
-  );
+      }, t))),
+    h("button", {
+      class: "tab foreman-toggle" + (state.foremanOpen ? " on" : ""),
+      type: "button",
+      "aria-pressed": String(state.foremanOpen),
+      title: "toggle the foreman side panel",
+      onclick: toggleForeman,
+    }, "Chat with Foreman"));
 }
 
 function tabView() {
   if (state.tab === "projects") return projectsTab();
   if (state.tab === "library") return libraryTab();
   if (state.tab === "fleet") return fleetTab();
-  if (state.tab === "foreman") return foremanTab();
   return settingsTab();
 }
 
@@ -1478,7 +1571,14 @@ function fleetTab() {
     mk("Closed", "/fleet/closed"));
 }
 
-function foremanTab() {
+// --- foreman side panel ------------------------------------------------------
+// Built once and kept alive across renders: switching tabs re-attaches the
+// same element, so the conversation, scroll position and draft input survive.
+// The chat itself persists server-side (/chat); this only keeps the surface
+// docked, sticky and resizable.
+const FOREMAN_W_MIN = 300, FOREMAN_W_MAX = 640, FOREMAN_W_DEF = 380;
+
+function buildForemanPanel() {
   const msgs = h("div", { class: "chat-msgs", "aria-live": "polite" });
   const input = h("textarea", {
     rows: "2", "aria-label": "message the foreman",
@@ -1486,9 +1586,9 @@ function foremanTab() {
   });
   const send = h("button", { type: "button" }, "Send");
   const clearBtn = h("button", { class: "ghost", type: "button" }, "clear");
-  const clearSlot = h("span", {});
-  const status = h("span", { class: "hint" });
-  const errSlot = h("div", {});
+  const clearSlot = h("span", { class: "fclear" });
+  const status = h("span", { class: "hint fstat" });
+  const errSlot = h("div", { class: "ferr" });
   let current = [];
   let busy = false;
 
@@ -1589,10 +1689,26 @@ function foremanTab() {
       }));
   };
 
+  foremanRefresh = load;
   load();
-  return h("div", { class: "card" },
-    h("h3", {}, "Foreman"),
-    h("p", { class: "hint" },
+  root.style.setProperty("--foreman-w", savedForemanW + "px");
+
+  const grip = h("div", {
+    class: "grip", role: "separator", "aria-orientation": "vertical", tabindex: "0",
+    "aria-label": "resize the foreman panel — drag, or focus and use the arrow keys",
+    title: "drag to resize · double-click to reset",
+  });
+  wireForemanGrip(grip);
+
+  return h("aside", { class: "foreman", "aria-label": "foreman chat" },
+    grip,
+    h("div", { class: "fhead" },
+      h("h3", {}, "Foreman"),
+      h("button", {
+        class: "fclose", type: "button", "aria-label": "close the foreman panel",
+        title: "close", onclick: toggleForeman,
+      }, "×")),
+    h("p", { class: "hint fdesc" },
       "The site foreman drives the workbench for you through the provider "
       + "and model you picked in Settings. It reads state before acting, and "
       + "only approves when you explicitly say so."),
@@ -1603,6 +1719,49 @@ function foremanTab() {
       input,
       h("div", { class: "chat-side" }, send, clearBtn)),
     clearSlot);
+}
+
+/** Drag-to-resize for the foreman panel grip (pointer + keyboard). */
+function wireForemanGrip(grip) {
+  let dragging = false;
+  let lastW = null; // last width the user asked for (desktop value, survives narrow shrinking)
+  const clampW = (w) => Math.max(FOREMAN_W_MIN, Math.min(FOREMAN_W_MAX, Math.round(w)));
+  const curW = () => parseInt(getComputedStyle(foremanPanel).width, 10) || savedForemanW;
+  const setW = (w) => {
+    lastW = clampW(w);
+    root.style.setProperty("--foreman-w", lastW + "px");
+  };
+  const save = () => {
+    try {
+      localStorage.setItem("siwb-foreman-width", String(lastW != null ? lastW : savedForemanW));
+    } catch {}
+  };
+  grip.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    grip.classList.add("drag");
+    grip.setPointerCapture(e.pointerId);
+    document.body.style.userSelect = "none";
+    e.preventDefault();
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    setW(foremanPanel.getBoundingClientRect().right - e.clientX);
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    grip.classList.remove("drag");
+    document.body.style.userSelect = "";
+    save();
+  };
+  grip.addEventListener("pointerup", end);
+  grip.addEventListener("pointercancel", end);
+  grip.addEventListener("dblclick", () => { setW(FOREMAN_W_DEF); save(); });
+  grip.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") { setW(curW() + 24); save(); e.preventDefault(); }
+    else if (e.key === "ArrowRight") { setW(curW() - 24); save(); e.preventDefault(); }
+    else if (e.key === "Home") { setW(FOREMAN_W_DEF); save(); e.preventDefault(); }
+  });
 }
 
 function settingsTab() {
