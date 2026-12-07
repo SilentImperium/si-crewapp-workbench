@@ -317,6 +317,8 @@ function style() {
       box-shadow: none; font-weight: 600;
     }
     .siwb button.ghost:hover { color: #e2e8f0; border-color: rgba(34,211,238,.55); box-shadow: none; }
+    .siwb button.copybtn { padding: 5px 8px; line-height: 0; }
+    .siwb button.copybtn svg { vertical-align: -2px; }
     .siwb button.danger {
       background: none; border: 1px solid rgba(248,113,113,.55); color: #fca5a5;
       box-shadow: none; font-weight: 600;
@@ -1334,8 +1336,33 @@ function settingsTab() {
         + "the device flow needs no callback URL"),
     );
   };
-  // GitHub identity discovery — needs a token; the chips set the default
-  // owner used when creating/importing projects without an explicit one.
+  // Default owner — a dropdown of discovered identities (your login and
+  // your orgs). A saved value that discovery did not return (discovery
+  // failed, or the owner was set earlier) stays selectable and pinned
+  // first, so the field never loses a valid owner.
+  const ownerSel = h("select", {
+    "aria-label": "default owner",
+    title: "run Discover GitHub identity to fill this dropdown",
+  });
+  const refreshOwnerSel = (owners) => {
+    const cur = ownerSel.value;
+    ownerSel.replaceChildren();
+    const list = (owners || []).filter(Boolean);
+    if (cur && !list.includes(cur)) list.unshift(cur);
+    for (const o of list) ownerSel.append(h("option", { value: o }, o));
+    if (!list.length) {
+      ownerSel.append(h("option", { value: "" }, "— none set —"));
+    } else if ([...ownerSel.options].some((o) => o.value === cur)) {
+      ownerSel.value = cur;
+    } else {
+      ownerSel.selectedIndex = 0; // first discovered owner — kept on Save
+    }
+  };
+  refreshOwnerSel([]); // "— none set —" until settings/discovery fill it
+
+  // GitHub identity discovery — needs a token; the discovered identities
+  // (login + orgs) become the options of the Default owner dropdown right
+  // below this block.
   const identBox = h("div", {});
   const identBtn = h("button", {
     type: "button", class: "ghost",
@@ -1347,22 +1374,14 @@ function settingsTab() {
     try {
       const r = await api("/github/identity");
       const owners = [r.login].concat(r.orgs || []).filter(Boolean);
+      refreshOwnerSel(owners);
       identBox.replaceChildren(
         h("p", { class: "muted", style: "margin:8px 0 6px" },
           "signed in as ", h("b", {}, r.login || "?"),
           r.name && r.name !== r.login ? " (" + r.name + ")" : "",
-          " — click an owner to make it the default:"),
-        h("div", { class: "btnrow" }, ...owners.map((o) => h("button", {
-          type: "button", class: "ghost", title: "use " + o + " as default owner",
-          onclick: () => {
-            const el = in0["github.default_owner"];
-            el.value = o;
-            // route through the registered input handler so the form stays
-            // the source of truth (rawDirty resets like any typed edit)
-            el.dispatchEvent(new Event("input", { bubbles: true }));
-            banner("default owner → " + o + " — press Save to keep it", "ok");
-          },
-        }, o))));
+          " — the identities are now in the Default owner dropdown below; "
+          + "pick one and press Save:"),
+      );
     } catch (e) {
       identBox.replaceChildren(errBox(e.message));
     } finally {
@@ -1441,21 +1460,52 @@ function settingsTab() {
         catch (e) { banner("could not open a tab — visit " + uri
           + " manually"); }
       };
-      const copyBtn = h("button", { type: "button", class: "ghost" },
-        "Copy code");
-      copyBtn.onclick = () => {
+      // copy-to-clipboard icon right beside the code. navigator.clipboard
+      // needs a secure context, so fall back to execCommand for webviews
+      // where it is missing or blocked.
+      const copyCode = () => {
+        const ok = () => banner("code copied — paste it on github.com", "ok");
+        const no = () => banner("could not copy — select the code manually");
+        const legacy = () => {
+          try {
+            const ta = document.createElement("textarea");
+            ta.value = code;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            const done = document.execCommand("copy");
+            ta.remove();
+            if (done) ok(); else no();
+          } catch (e) { no(); }
+        };
         try {
-          navigator.clipboard.writeText(code);
-          banner("code copied — paste it on github.com", "ok");
-        } catch (e) { banner("could not copy — select the code manually"); }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(code).then(ok, legacy);
+          } else legacy();
+        } catch (e) { legacy(); }
       };
+      const copyBtn = h("button", {
+        type: "button", class: "ghost copybtn",
+        title: "copy the code to the clipboard",
+        "aria-label": "copy the code",
+      });
+      copyBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="13"'
+        + ' height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+        + ' stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        + '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>'
+        + '<path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1">'
+        + "</path></svg>";
+      copyBtn.onclick = copyCode;
       devBox.replaceChildren(
         h("div", {}, "1. open ", h("code", {}, uri),
           " — or use the button below"),
-        h("div", { style: "margin:6px 0" },
-          "2. enter this code: ",
-          h("code", { style: "font-size:16px;letter-spacing:2px" }, code)),
-        h("div", { class: "btnrow" }, openBtn, copyBtn),
+        h("div", { class: "inlineform", style: "margin:6px 0" },
+          h("span", {}, "2. enter this code:"),
+          h("code", { style: "font-size:16px;letter-spacing:2px" }, code),
+          copyBtn),
+        h("div", { class: "btnrow" }, openBtn),
         status,
       );
       let interval = Number(r.interval) || 5;
@@ -1506,15 +1556,15 @@ function settingsTab() {
     h("div", { class: "inlineform" }, tokInp, tokBtn),
     h("div", { class: "btnrow" }, authBtn),
     devBox,
-    field("Default owner", "github.default_owner",
-      input("text", "your GitHub login or an org"),
-      "fallback owner when creating/importing a project without one"),
+    h("div", { class: "btnrow" }, identBtn),
+    identBox,
+    field("Default owner", "github.default_owner", ownerSel,
+      "fallback owner when creating/importing a project without one — "
+      + "Discover GitHub identity fills this dropdown"),
     num("github.poll_minutes", "Poll interval (min)"),
     check("github.mock", "Mock mode", "offline: issues/PRs/CI served from <data-dir>/mock-github.json"),
     check("github.no_ci_pass", "no-CI repos pass leg ②", "locked gate behaviour: a repo without CI counts as green"),
     ghNote,
-    h("div", { class: "btnrow" }, identBtn),
-    identBox,
   );
   const ld = h("div", { class: "card" },
     h("h3", {}, "Ledger"),
@@ -1599,6 +1649,11 @@ function settingsTab() {
       if (el.type === "checkbox") el.checked = !!v;
       else if (v != null) el.value = v;
     }
+    // the owner dropdown has no options yet, so the loop above could not
+    // seed it — rebuild it around the saved value
+    const savedOwner = ((s.github || {}).default_owner) || "";
+    ownerSel.replaceChildren(
+      h("option", { value: savedOwner }, savedOwner || "— none set —"));
     raw.value = JSON.stringify(s, null, 2);
     rawDirty = false;
     refreshGhNote();
