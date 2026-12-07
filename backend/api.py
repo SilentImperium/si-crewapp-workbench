@@ -162,6 +162,24 @@ def _route(method, path, body=None):
             return 404, {"error": "no such project: %s" % pid}
         except ValueError as e:
             return 400, {"error": str(e)}
+    if p.startswith("/projects/") and p.endswith("/remove") and m == "POST":
+        pid = p[len("/projects/"):-len("/remove")]
+        delete_files = bool((body or {}).get("delete_files"))
+        proj = _STORE.load()["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        if delete_files and proj.get("path"):
+            # never let a remove take the workbench's own data dir with it
+            if os.path.abspath(proj["path"]) == os.path.abspath(_DATA_DIR):
+                return 400, {"error": "that folder is the workbench data "
+                                      "directory — remove the project "
+                                      "without deleting files"}
+        try:
+            return 200, projects.remove_project(_STORE, pid, delete_files)
+        except KeyError:
+            return 404, {"error": "no such project: %s" % pid}
+        except ValueError as e:
+            return 400, {"error": str(e)}
     if p.startswith("/projects/"):
         pid = p[len("/projects/"):]
         proj = _STORE.load()["projects"].get(pid)

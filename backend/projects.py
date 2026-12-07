@@ -6,6 +6,7 @@ plus the v1 ``code-repo`` setup pipeline. Stdlib only.
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 
@@ -37,6 +38,11 @@ def _github_slug(url):
         return None
     m = re.search(r"(?:github\.com[:/])([^/]+/[^/.]+?)(?:\.git)?$", url)
     return m.group(1) if m else None
+
+
+def _derive_pid(name):
+    """Stable project id from a project name (shared by create + import)."""
+    return re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")
 
 
 def detect(path):
@@ -81,7 +87,7 @@ def create_project(store, spec):
     name = (spec.get("name") or "").strip()
     if not name:
         raise ValueError("name required")
-    pid = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")
+    pid = _derive_pid(name)
 
     def mut(doc):
         if pid in doc["projects"]:
@@ -143,6 +149,99 @@ def update_project(store, pid, patch):
     return store.save(mut)  # KeyError propagates: route maps it to 404
 
 
+def _purge_decision(path):
+    """Classify a delete-the-folder request without touching anything.
+    Returns (action, note); action is one of purge|missing|notdir|root|home.
+    The root/home guards make an accidental nuke of a filesystem root or
+    the user's home directory impossible — the route turns a refusal into
+    a 400 and the project record survives."""
+    apath = os.path.abspath(path)
+    if not os.path.exists(apath):
+        return "missing", "folder %s doesn't exist — nothing deleted" % path
+    if not os.path.isdir(apath):
+        return "notdir", ("%s isn't a directory — left alone; remove the "
+                          "record without deleting files, or delete the "
+                          "file yourself" % apath)
+    _, rest = os.path.splitdrive(apath)
+    if not rest.strip(os.sep + (os.altsep or "")):
+        return "root", "refusing to delete %s — that's a filesystem root" % apath
+    if apath == os.path.abspath(os.path.expanduser("~")):
+        return "home", "refusing to delete %s — that's your home directory" % apath
+    return "purge", None
+
+
+def remove_project(store, pid, delete_files=False):
+    """Drop a project from the workbench. The local folder is left alone
+    by default; ``delete_files`` wipes it too — guarded, and only after
+    the files are gone, so the record is never dropped while its folder
+    survives a failed purge. Returns a report naming the files' fate."""
+    doc = store.load()
+    proj = doc["projects"].get(pid)
+    if not proj:
+        raise KeyError(pid)
+    path = (proj.get("path") or "").strip()
+    if delete_files and path:
+        action, note = _purge_decision(path)
+        if action in ("notdir", "root", "home"):
+            raise ValueError(note)   # record kept; retry without deleting
+        if action == "missing":
+            files = note
+        else:
+            try:
+                shutil.rmtree(os.path.abspath(path))
+            except OSError as e:
+                raise ValueError("could not delete %s: %s — nothing was "
+                                 "removed, project record kept" % (path, e))
+            files = "deleted folder %s" % os.path.abspath(path)
+    elif path:
+        files = "left on disk at %s" % os.path.abspath(path)
+    else:
+        files = "no local folder — nothing on disk to touch"
+
+    def mut(d):
+        d["projects"].pop(pid, None)
+        d.setdefault("beads", {}).pop(pid, None)  # its ledger namespace
+        return proj
+    store.save(mut)
+    return {"removed": pid, "name": proj.get("name"), "files": files}
+
+
+def _enclosing_git(path):
+    """Nearest ancestor directory (path itself included) holding .git, or
+    None. Used to avoid git-init'ing a nested repo inside an existing one."""
+    cur = os.path.abspath(path)
+    while True:
+        if os.path.isdir(os.path.join(cur, ".git")):
+            return cur
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            return None
+        cur = parent
+
+
+def _safe_git_init(path):
+    """git init a standalone folder that isn't a repo yet. Non-destructive
+    (existing files untouched); refuses to nested-init inside an existing
+    repo; idempotent. Returns (ok, human note)."""
+    apath = os.path.abspath(path)
+    enc = _enclosing_git(apath)
+    if enc and enc != apath:
+        return False, ("%s sits inside the git repo at %s — not git-init'ing "
+                       "a nested repo; point the project at %s instead"
+                       % (path, enc, enc))
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        os.makedirs(path, exist_ok=True)
+        r = subprocess.run(["git", "init"], cwd=path, env=env,
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            return False, "git init failed: %s" % (
+                (r.stderr or r.stdout or "").strip()[:300])
+        return True, "initialised as a git repo"
+    except OSError as e:
+        return False, "git init failed: %s" % e
+
+
 def _bootstrap_git(proj):
     """git init + origin remote for a folder that isn't a clone yet.
     Never destructive: init preserves existing files, and an origin remote
@@ -160,8 +259,17 @@ def _bootstrap_git(proj):
                               capture_output=True, text=True)
 
     try:
+        if os.path.exists(path) and not os.path.isdir(path):
+            return False, ("%s exists but isn't a directory — point the "
+                           "project at a folder" % path)
         os.makedirs(path, exist_ok=True)
+        apath = os.path.abspath(path)
+        enc = _enclosing_git(apath)
         det = detect(path)
+        if enc and enc != apath and not det.get("is_git"):
+            return False, ("%s sits inside the git repo at %s — not "
+                           "git-init'ing a nested repo; point the project at "
+                           "%s instead" % (path, enc, enc))
         remotes = det.get("remotes") or {}
         if remotes.get("origin"):
             # an origin already exists — never clobber it silently
@@ -193,16 +301,31 @@ def import_project(store, path):
     slug = report["github_remote"] or ""
     owner, _, repo = slug.partition("/")
     name = os.path.basename(os.path.normpath(path)) or "project"
-    project = create_project(store, {
-        "name": name,
-        "path": report["path"],
-        "owner": owner,
-        "repo": repo,
-        "baseline": report["baseline"] or "main",
-        "radar": True,
-    })
+    pid = _derive_pid(name)
+    git_note = None
+    if not report.get("is_git"):
+        # a folder that isn't a git repo yet: make it one, gracefully
+        ok, why = _safe_git_init(report["path"])
+        git_note = why
+        report["is_git"] = ok
     report["steps"] = _plan_steps(report)
-    report["project"] = project["id"]
+    report["project"] = pid
+    if pid in store.load()["projects"]:
+        # already imported: never dead-end on "exists" and never wipe a
+        # known owner/repo — point at the record (fix in place via Update)
+        report["note"] = ("already imported as '%s' — fix it in place via "
+                          "Overview → Update (or tell the foreman)" % pid)
+    else:
+        create_project(store, {
+            "name": name,
+            "path": report["path"],
+            "owner": owner,
+            "repo": repo,
+            "baseline": report["baseline"] or "main",
+            "radar": True,
+        })
+    if git_note:
+        report["git"] = git_note
     return report
 
 
@@ -210,7 +333,7 @@ def _plan_steps(report):
     out = []
     for sid, nm in CODE_REPO_STEPS:
         if sid == "git-baseline":
-            st = "done" if report["github_remote"] else "failed"
+            st = "done" if report["github_remote"] else "needs-run"
         elif sid == "radar-onboard":
             st = "done" if report["marker"] else "needs-run"
         else:
@@ -256,20 +379,12 @@ def run_step(store, pid, step_id=None):
             s["last_run"] = _now()
             if s["id"] == "git-baseline":
                 repo = proj["repo"]
-                det = (detect(proj["path"]) if proj.get("path")
-                       else {"github_remote": None})
-                if (not det.get("github_remote") and proj.get("path")
-                        and repo.get("owner") and repo.get("repo")):
-                    # nothing detected yet but a slug is known: bootstrap
-                    # (a missing folder is not an error here — we create it)
-                    ok, why = _bootstrap_git(proj)
-                    s["status"] = "done" if ok else "failed"
-                    s["note"] = why
-                elif det.get("error"):
-                    # bad path and no slug to bootstrap from: surface verbatim
-                    s["status"] = "failed"
-                    s["note"] = det["error"]
-                elif det.get("github_remote"):
+                has_path = bool(proj.get("path"))
+                slug_known = bool(repo.get("owner") and repo.get("repo"))
+                det = (detect(proj["path"]) if has_path
+                       else {"github_remote": None, "is_git": False})
+                if det.get("github_remote"):
+                    # already a GitHub clone — done; backfill owner/repo
                     s["status"] = "done"
                     if not repo.get("owner"):
                         o, _, r = det["github_remote"].partition("/")
@@ -280,15 +395,17 @@ def run_step(store, pid, step_id=None):
                         s["note"] = "detected %s/%s from origin" % (o, r)
                     else:
                         s["note"] = "git origin remote present"
-                else:
-                    # every failure says why and what to do — no silent red
+                elif slug_known and has_path:
+                    # slug known + a path to work with: one-shot bootstrap.
+                    # placed before the detect error so a folder that does
+                    # not exist yet is created (and wired) instead of failing
+                    ok, why = _bootstrap_git(proj)
+                    s["status"] = "done" if ok else "failed"
+                    s["note"] = why
+                elif not has_path:
+                    # no folder to make a repo out of
                     s["status"] = "failed"
-                    if proj.get("path"):
-                        s["note"] = ("no GitHub origin remote in %s — add one "
-                                     "(git remote add origin "
-                                     "git@github.com:owner/repo.git) or import "
-                                     "the folder instead" % proj["path"])
-                    elif repo.get("owner"):
+                    if slug_known:
                         s["note"] = ("no local folder to check — git-baseline "
                                      "needs a clone; set a Local folder or "
                                      "import the repo (owner/repo are set, so "
@@ -298,6 +415,36 @@ def run_step(store, pid, step_id=None):
                                      "set — give the project a Local folder "
                                      "(or import it), or set owner/repo for "
                                      "bridge/gate access")
+                else:
+                    # a path but no slug: make it a git repo and say exactly
+                    # what is missing — never a silent red
+                    s["status"] = "failed"
+                    if det.get("error"):
+                        if os.path.exists(proj["path"]):
+                            s["note"] = ("%s isn't a directory — point the "
+                                         "project at a folder"
+                                         % proj["path"])
+                        else:
+                            s["note"] = ("the folder %s doesn't exist — "
+                                         "create it, or set the GitHub "
+                                         "owner/repo so the bridge/gate can "
+                                         "reach the repo without a local "
+                                         "clone" % proj["path"])
+                    elif det.get("is_git"):
+                        s["note"] = ("git repo present but no GitHub origin — "
+                                     "set the owner/repo (Overview → Update, "
+                                     "or tell the foreman) and re-run; I'll "
+                                     "wire the origin")
+                    else:
+                        ok, why = _safe_git_init(proj["path"])
+                        if ok:
+                            s["note"] = ("folder wasn't a git repo — "
+                                         "initialised it for you; set the "
+                                         "GitHub owner/repo (Overview → "
+                                         "Update, or tell the foreman) and "
+                                         "re-run to wire the origin")
+                        else:
+                            s["note"] = why
             elif s["id"] == "radar-onboard":
                 if proj.get("path"):
                     mpath = os.path.join(proj["path"], MARKER_FILE)

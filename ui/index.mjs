@@ -101,6 +101,59 @@ function confirmRow(msg, yesLabel, onYes) {
   return box;
 }
 
+/**
+ * Remove-project flow: the safe option keeps the local folder on disk;
+ * the destructive one requires typing the project id first, so the fate
+ * of the files is always stated before anything irreversible happens.
+ * onRemove(deleteFiles) runs on confirm; the caller re-renders + banners.
+ */
+function removeFlow(pid, path, onRemove) {
+  const wrap = h("div", {});
+  const openBtn = h("button", {
+    class: "ghost", "aria-expanded": "false",
+    onclick: () => wrap.replaceChildren(panel),
+  }, "Remove project…");
+  const run = async (deleteFiles, btn) => {
+    btn.disabled = true;
+    try { await onRemove(deleteFiles); }
+    catch (e) { banner(e.message); btn.disabled = false; }
+  };
+  const inp = h("input", {
+    type: "text", placeholder: "type “" + pid + "”",
+    "aria-label": "type the project id to confirm deleting the folder",
+  });
+  const delBtn = h("button", {
+    class: "danger", disabled: "",
+    title: "irreversibly deletes the local folder",
+    onclick: (e) => run(true, e.target),
+  }, "delete files & remove");
+  const matches = () => inp.value.trim() === pid;
+  inp.addEventListener("input", () => {
+    if (matches()) delBtn.removeAttribute("disabled");
+    else delBtn.setAttribute("disabled", "");
+  });
+  inp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && matches()) run(true, delBtn);
+  });
+  const panel = h("div", {},
+    h("p", { class: "muted", style: "margin:4px 0 8px" },
+      path ? "local folder: " + path : "no local folder — nothing on disk"),
+    h("div", { class: "btnrow" },
+      h("button", {
+        class: "ghost",
+        onclick: (e) => run(false, e.target),
+      }, "Remove — files stay on disk"),
+      h("button", {
+        class: "ghost",
+        onclick: () => wrap.replaceChildren(openBtn),
+      }, "cancel")),
+    h("p", { class: "dangerhint" },
+      "Or wipe the folder too (irreversible — type the id to confirm):"),
+    h("div", { class: "inlineform" }, inp, delBtn));
+  wrap.append(openBtn);
+  return wrap;
+}
+
 function style() {
   if (document.getElementById("si-style")) return;
   const s = document.createElement("style");
@@ -263,6 +316,13 @@ function style() {
       box-shadow: none; font-weight: 600;
     }
     .siwb button.ghost:hover { color: #e2e8f0; border-color: rgba(34,211,238,.55); box-shadow: none; }
+    .siwb button.danger {
+      background: none; border: 1px solid rgba(248,113,113,.55); color: #fca5a5;
+      box-shadow: none; font-weight: 600;
+    }
+    .siwb button.danger:hover { color: #fecaca; border-color: rgba(248,113,113,.85); box-shadow: 0 0 14px rgba(248,113,113,.22); }
+    .siwb button:disabled { opacity: .5; cursor: not-allowed; transform: none; filter: none; }
+    .siwb .dangerhint { color: #fca5a5; font-size: 12px; margin: 8px 0 4px; }
     .siwb .inlineform { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .siwb .inlineform input[type=text] {
       width: 130px; margin: 0; padding: 5px 8px;
@@ -439,8 +499,10 @@ function projectsTab() {
         const r = await api("/projects/import", {
           method: "POST", body: { path: fd.get("path") },
         });
-        banner("imported → " + r.project, "ok");
+        // openProject re-renders, so banner AFTER it or it gets wiped
         openProject(r.project);
+        banner(r.git ? ("imported → " + r.project + " — " + r.git)
+                     : ("imported → " + r.project), "ok");
       } catch (err) { banner(err.message); }
     },
   },
@@ -539,7 +601,22 @@ function overview() {
         "Fix the record in place — no recreate needed. With owner+repo set, "
         + "the git-baseline step will git init the folder and wire the origin "
         + "remote for you."),
-      updForm(proj)))
+      updForm(proj),
+      h("h3", {}, "Remove project"),
+      h("p", { class: "muted" },
+        "Drops the record from the workbench. The local folder is never "
+        + "touched unless you explicitly choose to delete it — that takes "
+        + "typing the project id."),
+      removeFlow(proj.id, proj.path, async (deleteFiles) => {
+        const r = await api(`/projects/${proj.id}/remove`, {
+          method: "POST", body: { delete_files: deleteFiles } });
+        // render() first, then banner() — render replaces root's children,
+        // so a banner prepended before it would be wiped instantly
+        state.project = null;
+        state.tab = "projects";
+        render();
+        banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
+      })))
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }

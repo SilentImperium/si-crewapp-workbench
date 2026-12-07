@@ -43,6 +43,9 @@ Rules of the site:
 - Do only what the operator asks. If a request is ambiguous, ask first.
 - The approve actions (bead approve, workflow approve) carry HUMAN approval.
   Only call them when the operator explicitly says to approve.
+- Removing a project is fine; deleting its local files is not. Never pass
+  delete_files=true unless the operator explicitly says the files should go
+  too — and name the folder you are about to wipe before you do it.
 - Report what you did: ids, states, and errors verbatim.
 - If a tool fails, read the error, correct the cause, and retry at most once.
 - Be terse and direct like a good foreman. No filler, no cheerleading.
@@ -79,6 +82,16 @@ TOOLS = [
         {"project": _S, "path": _S, "owner": _S, "repo": _S,
          "baseline": _S, "crew": _S},
         ("project",)),
+    _fn("import_project",
+        "Import a local folder as a project: detects git/origin/radar state, "
+        "git-inits a plain folder so the setup pipeline can run, and plans "
+        "only the missing steps.",
+        {"path": _S}, ("path",)),
+    _fn("remove_project",
+        "Remove a project from the workbench. Its local folder is KEPT by "
+        "default; delete_files=true wipes the folder too — irreversible, so "
+        "only on explicit operator instruction.",
+        {"project": _S, "delete_files": {"type": "boolean"}}, ("project",)),
     _fn("list_beads", "Work items (beads), optionally filtered by project.",
         {"project": _S}),
     _fn("bead_action",
@@ -256,6 +269,18 @@ def _execute(name, args, dispatch):
                                   "(path/owner/repo/baseline/crew)"}
         return dispatch("POST",
                         "/projects/%s/update" % urllib.parse.quote(pid), patch)
+    if name == "import_project":
+        fpath = a.get("path") or ""
+        if not fpath:
+            return 400, {"error": "path required"}
+        return dispatch("POST", "/projects/import", {"path": fpath})
+    if name == "remove_project":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        return dispatch("POST",
+                        "/projects/%s/remove" % urllib.parse.quote(pid),
+                        {"delete_files": bool(a.get("delete_files"))})
     if name == "list_beads":
         return dispatch("GET", "/ledger/beads" + qs)
     if name == "bead_action":
