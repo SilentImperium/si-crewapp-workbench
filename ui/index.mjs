@@ -1317,20 +1317,21 @@ function settingsTab() {
   const raw = h("textarea", { rows: "12", "aria-label": "settings raw JSON" });
   raw.addEventListener("input", () => { rawDirty = true; syncNote(); });
 
-  // OAuth App registration reminder — the callback URL tracks oauth.port live.
+  // OAuth App registration reminder — Authorize uses the device flow, so
+  // the enabling checkbox is the critical item; the callback URL only
+  // matters for the legacy web flow (kept for compatibility).
   const ghNote = h("div", { class: "ghnote" });
   const refreshGhNote = () => {
     const p = Number(in0["oauth.port"] && in0["oauth.port"].value) || 8742;
     ghNote.replaceChildren(
-      h("div", {}, "OAuth App reminder — github.com → Settings → Developer settings → OAuth Apps:"),
-      h("div", {}, "· Homepage URL: ", h("code", {}, "anything (e.g. http://127.0.0.1:8731)"),
-        " — cosmetic, the flow never reads it"),
-      h("div", {}, "· Authorization callback URL: ",
-        h("code", {}, "http://127.0.0.1:" + p + "/oauth/callback"),
-        " — must match exactly"),
+      h("div", {}, "OAuth App reminder — github.com → Settings → Developer settings → OAuth Apps → your app:"),
+      h("div", {}, "· Device Flow: ", h("b", {}, "must be enabled"),
+        " — scroll to Device Flow, check 'Enable Device Flow', Save. Authorize uses it."),
+      h("div", {}, "· scope: repo — then paste the Client ID above"),
       h("div", { class: "hint" },
-        "· scope: repo — then paste the Client ID above. Change the port under "
-        + "Gateway / OAuth and update the callback URL on GitHub to match."),
+        "· legacy web flow only (not used by Authorize): callback URL "
+        + "http://127.0.0.1:" + p + "/oauth/callback must match exactly; "
+        + "the device flow needs no callback URL"),
     );
   };
   // GitHub identity discovery — needs a token; the chips set the default
@@ -1407,45 +1408,89 @@ function settingsTab() {
     finally { tokBtn.disabled = false; }
   };
 
-  // OAuth authorize — the PKCE flow's only UI entry point. Opens github.com
-  // (plus a fallback link for popup-blocked webviews) and polls the token
-  // file so the page notices the callback landing.
-  const authLink = h("div", {});
+  // GitHub authorize — device flow (GitHub's documented flow for desktop
+  // apps): needs only the client_id (no secret), no redirect URI, no
+  // loopback listener. The user enters a short code on github.com while
+  // this page polls; the backend writes the token file on success.
+  const devBox = h("div", { class: "hint" });
+  let devTimer = null;
+  let devGen = 0;
+  const devStop = () => {
+    devGen += 1;
+    if (devTimer) { clearTimeout(devTimer); devTimer = null; }
+  };
   const authBtn = h("button", {
     type: "button", class: "ghost",
-    title: "start PKCE OAuth — the token file is written on callback",
+    title: "device flow — enter a code on github.com; no client secret needed",
   }, "Authorize GitHub");
   authBtn.onclick = async () => {
+    devStop();
+    const gen = devGen;
     authBtn.disabled = true;
     try {
-      const r = await api("/oauth/authorize", {
-        method: "POST",
-        body: { port: Number(in0["oauth.port"].value) || 8742 },
-      });
-      authLink.replaceChildren(
-        h("span", { class: "muted" }, "if no tab opened, use the link — "),
-        h("a", { href: r.url, target: "_blank", rel: "noopener" },
-          "open the GitHub authorization link"));
-      try { window.open(r.url, "_blank", "noopener"); } catch (e) { /* link fallback above */ }
-      let tries = 0;
-      const tick = async () => {
-        tries += 1;
-        try {
-          const st = await api("/github/token");
-          if (st.present) {
-            authBtn.disabled = false;
-            banner("GitHub authorized — token installed ✓", "ok");
-            refreshTok();
-            return;
-          }
-        } catch (e) { /* keep polling until the deadline */ }
-        if (tries < 30) setTimeout(tick, 2000);
-        else authBtn.disabled = false;
+      const r = await api("/oauth/device", { method: "POST" });
+      if (gen !== devGen) return;  // a newer attempt owns the UI now
+      const uri = r.verification_uri || "https://github.com/login/device";
+      const openUri = r.verification_uri_complete || uri;
+      const code = r.user_code || "";
+      const status = h("div", { class: "hint" });
+      const openBtn = h("button", { type: "button", class: "ghost" },
+        "Open " + uri.replace(/^https?:\/\//, ""));
+      openBtn.onclick = () => {
+        try { window.open(openUri, "_blank", "noopener"); }
+        catch (e) { banner("could not open a tab — visit " + uri
+          + " manually"); }
       };
-      setTimeout(tick, 2000);
+      const copyBtn = h("button", { type: "button", class: "ghost" },
+        "Copy code");
+      copyBtn.onclick = () => {
+        try {
+          navigator.clipboard.writeText(code);
+          banner("code copied — paste it on github.com", "ok");
+        } catch (e) { banner("could not copy — select the code manually"); }
+      };
+      devBox.replaceChildren(
+        h("div", {}, "1. open ", h("code", {}, uri),
+          " — or use the button below"),
+        h("div", { style: "margin:6px 0" },
+          "2. enter this code: ",
+          h("code", { style: "font-size:16px;letter-spacing:2px" }, code)),
+        h("div", { class: "btnrow" }, openBtn, copyBtn),
+        status,
+      );
+      let interval = Number(r.interval) || 5;
+      const tick = async () => {
+        if (gen !== devGen || !devBox.isConnected) { devStop(); return; }
+        let st;
+        try {
+          st = await api("/oauth/device-poll", { method: "POST" });
+        } catch (e) {
+          status.replaceChildren(errBox(e.message));
+          devStop();
+          return;
+        }
+        if (st.ok) {
+          banner("GitHub authorized — token installed ✓", "ok");
+          refreshTok();
+          devBox.replaceChildren();
+          devStop();
+          return;
+        }
+        if (st.interval) interval = st.interval;  // slow_down bumps it
+        status.textContent = "waiting for you to approve on github.com "
+          + "(checking every " + interval + "s)…";
+        devTimer = setTimeout(tick, interval * 1000);
+      };
+      status.textContent = "waiting for you to approve on github.com "
+        + "(checking every " + interval + "s)…";
+      devTimer = setTimeout(tick, interval * 1000);
     } catch (e) {
-      banner(e.message);
-      authBtn.disabled = false;
+      if (gen === devGen) {
+        banner(e.message);
+        devBox.replaceChildren(errBox(e.message));
+      }
+    } finally {
+      if (gen === devGen) authBtn.disabled = false;
     }
   };
 
@@ -1460,7 +1505,7 @@ function settingsTab() {
     tokStatus,
     h("div", { class: "inlineform" }, tokInp, tokBtn),
     h("div", { class: "btnrow" }, authBtn),
-    authLink,
+    devBox,
     field("Default owner", "github.default_owner",
       input("text", "your GitHub login or an org"),
       "fallback owner when creating/importing a project without one"),
@@ -1532,7 +1577,7 @@ function settingsTab() {
   const gw = h("div", { class: "card" },
     h("h3", {}, "Gateway / OAuth"),
     field("Bridge label", "bridge.label", input("text")),
-    num("oauth.port", "PKCE loopback port", "127.0.0.1 only — the OAuth callback target"),
+    num("oauth.port", "PKCE loopback port", "legacy web-flow callback port — the device flow (Authorize) does not use it"),
     field("Outbox dir", "gateway.outbox", input("text")),
   );
   const adv = h("details", {},

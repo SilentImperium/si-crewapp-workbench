@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -52,6 +53,34 @@ def dispatch(method, path, body=None):
         return _route(method, path, body)
     except Exception as e:  # noqa: BLE001
         return 500, {"error": "%s: %s" % (type(e).__name__, e)}
+
+
+def _device_hint(err):
+    """The one github device-flow error with a non-obvious fix: the app's
+    Device Flow setting is off. Point at the exact settings page."""
+    if err == "device_flow_disabled":
+        return ("this github oauth app has Device Flow disabled — enable "
+                "it at github.com/settings/applications → your app → "
+                "Device Flow → check 'Enable Device Flow' → Save, then "
+                "try again")
+    return None
+
+
+def _install_token(tok):
+    """Write an access token into the token file (0600, same file the legacy
+    web-flow callback writes) and clear any pending device state. Returns
+    the token file path."""
+    doc = _STORE.load()
+    tpath = os.path.join(_DATA_DIR, doc["settings"]["github"].get(
+        "token_file", "github-token"))
+    fd = os.open(tpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(tok["access_token"])
+
+    def mut(d):
+        d.pop("oauth_device", None)
+    _STORE.save(mut)
+    return tpath
 
 
 def _route(method, path, body=None):
@@ -346,6 +375,156 @@ def _route(method, path, body=None):
             d.pop("oauth", None)
         _STORE.save(mut)
         return 200, {"ok": True, "token_file": tpath}
+
+    # --- github device flow (the UI's authorize path) ------------------------
+    # GitHub's web flow requires the OAuth App's client_secret on the token
+    # exchange (PKCE does not replace it — GitHub does not distinguish public
+    # from confidential clients), which a local desktop app should never hold.
+    # The device flow needs only the client_id and is GitHub's documented flow
+    # for desktop apps. The /oauth/authorize + /oauth/callback routes above
+    # are the legacy web flow, kept for compatibility; the UI uses these.
+
+    if p == "/oauth/device" and m == "POST":
+        settings = _STORE.load()["settings"]["github"]
+        client_id = settings.get("client_id") or ""
+        if not client_id:
+            return 400, {"error": "no github client_id "
+                                  "(Settings → github.client_id)"}
+        data = urllib.parse.urlencode(
+            {"client_id": client_id,
+             "scope": settings.get("scope") or "repo"}).encode()
+        try:
+            with urllib.request.urlopen(
+                    urllib.request.Request(
+                        "https://github.com/login/device/code",
+                        data=data,
+                        headers={"Accept": "application/json",
+                                 "Content-Type":
+                                 "application/x-www-form-urlencoded"}),
+                    timeout=30) as r:
+                dev = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            body = None
+            try:
+                body = json.loads(e.read())
+            except Exception:  # noqa: BLE001 — body may not be json
+                pass
+            err = (body or {}).get("error", "") if isinstance(body, dict) else ""
+            hint = _device_hint(err)
+            if hint:
+                return 400, {"error": hint}
+            msg = ""
+            if isinstance(body, dict):
+                msg = body.get("error_description") or err
+            if not msg:
+                msg = "HTTP %s" % e.code
+            return 502, {"error": "github device/code request failed: %s" % msg}
+        except Exception as e:  # noqa: BLE001 — network trouble is a 502
+            return 502, {"error": "github device/code request failed: %s" % e}
+        if not dev.get("device_code") or not dev.get("user_code"):
+            err = dev.get("error", "")
+            hint = _device_hint(err)
+            if hint:
+                return 400, {"error": hint}
+            return 502, {"error": dev.get("error_description") or err
+                         or "unexpected github device/code response"}
+        interval = int(dev.get("interval") or 5)
+        expires_in = int(dev.get("expires_in") or 900)
+
+        def mut(doc):
+            doc["oauth_device"] = {
+                "device_code": dev["device_code"],
+                "user_code": dev.get("user_code"),
+                "verification_uri":
+                    dev.get("verification_uri") or "https://github.com/login/device",
+                "verification_uri_complete":
+                    dev.get("verification_uri_complete") or "",
+                "interval": interval,
+                "expires_at": time.time() + expires_in,
+                "ts": time.time(),
+            }
+        _STORE.save(mut)
+        return 200, {"verification_uri":
+                     dev.get("verification_uri") or "https://github.com/login/device",
+                     "verification_uri_complete":
+                     dev.get("verification_uri_complete") or "",
+                     "user_code": dev.get("user_code"),
+                     "interval": interval, "expires_in": expires_in}
+
+    if p == "/oauth/device-poll" and m == "POST":
+        doc = _STORE.load()
+        pend = doc.get("oauth_device") or {}
+        if not pend.get("device_code"):
+            return 400, {"error": "no device authorization is pending — "
+                                  "click Authorize GitHub to start one"}
+        if time.time() > float(pend.get("expires_at") or 0):
+            def mut(d):
+                d.pop("oauth_device", None)
+            _STORE.save(mut)
+            return 400, {"error": "the device code expired (github device "
+                                   "codes last 15 minutes) — click Authorize "
+                                   "GitHub to start over"}
+        data = urllib.parse.urlencode({
+            "client_id": doc["settings"]["github"].get("client_id") or "",
+            "device_code": pend["device_code"],
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+        }).encode()
+        try:
+            with urllib.request.urlopen(
+                    urllib.request.Request(
+                        "https://github.com/login/oauth/access_token",
+                        data=data,
+                        headers={"Accept": "application/json",
+                                 "Content-Type":
+                                 "application/x-www-form-urlencoded"}),
+                    timeout=30) as r:
+                tok = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            # github answers poll errors (authorization_pending, slow_down,
+            # expired_token, access_denied, ...) with HTTP 400 + a json body
+            # — that is the normal shape of "not done yet", not a failure
+            body = None
+            try:
+                body = json.loads(e.read())
+            except Exception:  # noqa: BLE001 — body may not be json
+                pass
+            if not isinstance(body, dict):
+                return 502, {"error": "token poll failed: HTTP %s" % e.code}
+            tok = body
+        except Exception as e:  # noqa: BLE001 — network trouble is a 502
+            return 502, {"error": "token poll failed: %s" % e}
+        if tok.get("access_token"):
+            tpath = _install_token(tok)
+            return 200, {"ok": True, "token_file": tpath}
+        err = tok.get("error") or ""
+        if err == "authorization_pending":
+            return 200, {"pending": True}
+        if err == "slow_down":
+            interval = int(pend.get("interval") or 5) + 5
+            def mut(d):
+                dev = d.get("oauth_device")
+                if dev:
+                    dev["interval"] = interval
+            _STORE.save(mut)
+            return 200, {"pending": True, "interval": interval}
+        hint = _device_hint(err)
+        if hint:
+            # keep the pending device code: once device flow is enabled the
+            # same code can still complete (until it expires)
+            return 400, {"error": hint}
+        if err in ("expired_token", "access_denied"):
+            def mut(d):
+                d.pop("oauth_device", None)
+            _STORE.save(mut)
+            return 400, {"error":
+                         ("github says the device code expired — click "
+                          "Authorize GitHub to start over"
+                          if err == "expired_token" else
+                          "you declined the authorization on github — "
+                          "nothing was stored. Click Authorize GitHub to "
+                          "try again.")}
+        return 502, {"error": tok.get("error_description") or err
+                     or "token poll failed (unexpected github response)"}
 
     # --- ledger (WS1 1b) ----------------------------------------------------
     if p == "/ledger/beads" and m == "GET":
