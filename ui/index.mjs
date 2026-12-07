@@ -37,9 +37,68 @@ async function api(path, opts = {}) {
 }
 
 function banner(msg, kind = "error") {
-  const el = h("div", { class: `banner ${kind}` }, msg);
+  const el = h("div", {
+    class: `banner ${kind}`,
+    role: kind === "error" ? "alert" : "status",
+  },
+    h("span", {}, msg),
+    h("button", {
+      class: "x", "aria-label": "dismiss", title: "dismiss",
+      onclick: () => el.remove(),
+    }, "×"));
   root.prepend(el);
   setTimeout(() => el.remove(), 6000);
+}
+
+function loading(what) {
+  return h("p", { class: "muted" },
+    h("span", { class: "spin", "aria-hidden": "true" }),
+    what ? "loading " + what + "…" : "loading…");
+}
+
+function errBox(msg) {
+  return h("div", { class: "errbox", role: "alert" }, "⚠ " + msg);
+}
+
+function emptyBox(msg) {
+  return h("div", { class: "empty" }, msg);
+}
+
+function shortTs(ts) {
+  if (!ts) return "—";
+  return String(ts).slice(5, 16).replace("T", " ");
+}
+
+/**
+ * Themed replacement for window.prompt: an inline input + confirm row.
+ * `onOk(value)` runs on confirm; cancel restores nothing (caller re-renders).
+ */
+function inlineAsk(def, okLabel, onOk) {
+  const inp = h("input", { type: "text", value: def || "",
+                           "aria-label": okLabel });
+  const box = h("span", { class: "inlineform" }, inp);
+  const ok = async () => {
+    const v = inp.value.trim();
+    inp.disabled = true;
+    try { await onOk(v); } finally { inp.disabled = false; }
+  };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
+  box.append(
+    h("button", { onclick: ok }, okLabel),
+    h("button", { class: "ghost", "aria-label": "cancel",
+                 onclick: () => box.replaceChildren() }, "×"));
+  return box;
+}
+
+/** Two-step confirmation replacing window.confirm. */
+function confirmRow(msg, yesLabel, onYes) {
+  const box = h("span", { class: "inlineform" },
+    h("span", { class: "muted" }, msg));
+  box.append(
+    h("button", { onclick: () => { box.replaceChildren(); onYes(); } }, yesLabel),
+    h("button", { class: "ghost", "aria-label": "cancel",
+                  onclick: () => box.replaceChildren() }, "cancel"));
+  return box;
 }
 
 function style() {
@@ -159,7 +218,56 @@ function style() {
     .siwb .st-done, .siwb .st-closed { color: #4ade80; text-shadow: 0 0 8px rgba(74,222,128,.35); }
     .siwb .st-failed { color: #f87171; }
     .siwb .st-needs-run, .siwb .st-ready, .siwb .st-claimed, .siwb .st-review { color: #fbbf24; }
+    .siwb .st-running { color: #67e8f9; text-shadow: 0 0 8px rgba(103,232,249,.35); }
+    .siwb .st-waiting, .siwb .st-waiting-approval { color: #fbbf24; }
+    .siwb .st-pending { color: #64748b; }
     .siwb .muted { color: #64748b; }
+    .siwb .spin {
+      display: inline-block; width: 12px; height: 12px; margin-right: 8px;
+      border: 2px solid rgba(34,211,238,.25); border-top-color: #22d3ee;
+      border-radius: 50%; vertical-align: -2px;
+      animation: siwb-spin .8s linear infinite;
+    }
+    @keyframes siwb-spin { to { transform: rotate(360deg); } }
+    .siwb .empty {
+      border: 1px dashed rgba(34,211,238,.25); border-radius: 10px;
+      padding: 10px 14px; color: #64748b; font-size: 12px; margin: 6px 0;
+    }
+    .siwb .errbox {
+      background: rgba(248,113,113,.08); border: 1px solid rgba(248,113,113,.4);
+      color: #fca5a5; border-radius: 10px; padding: 10px 14px; font-size: 13px;
+      margin: 6px 0;
+    }
+    .siwb .tblwrap { overflow-x: auto; }
+    .siwb .btnrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+    .siwb button.ghost {
+      background: none; border: 1px solid rgba(34,211,238,.3); color: #94a3b8;
+      box-shadow: none; font-weight: 600;
+    }
+    .siwb button.ghost:hover { color: #e2e8f0; border-color: rgba(34,211,238,.55); box-shadow: none; }
+    .siwb .inlineform { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .siwb .inlineform input[type=text] {
+      width: 130px; margin: 0; padding: 5px 8px;
+    }
+    .siwb .chip.dim { color: #94a3b8; background: rgba(148,163,184,.08); border: 1px solid rgba(148,163,184,.3); }
+    .siwb .banner .x {
+      background: none; border: none; box-shadow: none; color: inherit;
+      font-size: 14px; padding: 0 0 0 10px; margin: 0; cursor: pointer;
+      font-weight: 400; transform: none; filter: none;
+    }
+    .siwb .banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .siwb button:focus-visible, .siwb .tab:focus-visible, .siwb summary:focus-visible {
+      outline: 2px solid rgba(34,211,238,.8); outline-offset: 2px;
+      box-shadow: 0 0 0 3px rgba(34,211,238,.2);
+    }
+    .siwb tr:focus-visible { outline: 2px solid rgba(34,211,238,.6); outline-offset: -2px; }
+    .siwb th[scope=col] { color: #67e8f9; }
+    @media (max-width: 760px) {
+      .siwb { padding: 12px; }
+      .siwb .topbar { flex-wrap: wrap; }
+      .siwb .cards .card { flex: 1 1 100%; }
+      .siwb .subbar .pid { margin-left: 0; width: 100%; }
+    }
     .siwb .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 10px; font-size: 13px; animation: siwb-fade-up .3s ease both; }
     .siwb .banner.error { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.45); color: #fca5a5; box-shadow: 0 0 14px rgba(248,113,113,.18); }
     .siwb .banner.ok { background: rgba(74,222,128,.1); border: 1px solid rgba(74,222,128,.45); color: #86efac; box-shadow: 0 0 14px rgba(74,222,128,.18); }
@@ -175,7 +283,7 @@ function style() {
       font: 12px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
     }
     @media (prefers-reduced-motion: reduce) {
-      .siwb, .siwb .banner { animation: none !important; }
+      .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
       .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text] { transition: none !important; }
     }
   `;
@@ -194,9 +302,11 @@ function topbar() {
   const tabs = ["projects", "library", "fleet", "settings"];
   return h("header", { class: "topbar" },
     h("span", { class: "logo" }, "SI Workbench"),
-    h("nav", {}, tabs.map((t) =>
+    h("nav", { "aria-label": "sections" }, tabs.map((t) =>
       h("button", {
         class: "tab" + (!state.project && state.tab === t ? " on" : ""),
+        type: "button",
+        "aria-pressed": String(!state.project && state.tab === t),
         onclick: () => { state.tab = t; state.project = null; render(); },
       }, t)))
   );
@@ -209,28 +319,19 @@ function tabView() {
   return settingsTab();
 }
 
-function placeholder(name, note) {
-  return h("div", { class: "card" },
-    h("h3", {}, name),
-    h("p", { class: "muted" }, note +
-      ". Nothing to show yet — see PLAN.md §8 workstreams."));
-}
-
 function field(name, label, required = false) {
   return h("label", { class: "f" }, label + " ",
     h("input", { type: "text", name, required: required || null }));
 }
 
 function projectsTab() {
-  const list = h("div", {}, h("p", { class: "muted" }, "loading…"));
+  const list = h("div", {}, loading("projects"));
   api("/projects")
     .then((ps) => list.replaceChildren(ps.length ? table(ps)
-      : h("p", { class: "muted" },
-          "no projects yet — create or import one above.")))
+      : emptyBox("no projects yet — create or import one above.")))
     .catch((e) => list.replaceChildren(
-      h("p", { class: "muted" },
-        "no backend reachable (" + e.message + ") — in dev, start " +
-        "`python backend/main.py --dev` and set window.SI_WORKBENCH_API.")));
+      errBox("no backend reachable (" + e.message + ") — start the backend " +
+        "(`python backend/main.py --dev`), or in the host check the gateway.")));
 
   const newForm = h("form", {
     class: "card",
@@ -286,20 +387,31 @@ function projectsTab() {
 }
 
 function table(ps) {
+  const stepChip = (p) => {
+    const done = p.steps.filter((s) => s.status === "done").length;
+    const cls = done === p.steps.length ? "green" : (done ? "amber" : "dim");
+    return h("span", { class: "chip " + cls },
+      done + "/" + p.steps.length + " steps");
+  };
   const row = (p) => h("tr", {
     class: "click",
+    tabindex: "0",
     onclick: () => openProject(p.id),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); } },
   },
     h("td", {}, p.name),
     h("td", {}, p.type),
     h("td", {}, [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—"),
-    h("td", {}, p.radar.registered ? "radar on" : "radar off"),
-    h("td", { class: "muted" }, p.steps.map((s) => s.status).join(" · ")),
-    h("td", { class: "muted" }, p.updated || p.created));
-  return h("div", { class: "card" },
+    h("td", {}, h("span", { class: "chip " + (p.radar.registered ? "green" : "dim") },
+      p.radar.registered ? "radar on" : "radar off")),
+    h("td", {}, stepChip(p)),
+    h("td", { class: "muted" }, shortTs(p.updated || p.created)));
+  return h("div", { class: "card tblwrap" },
     h("table", {},
-      h("tr", {}, h("th", {}, "name"), h("th", {}, "type"), h("th", {}, "repo"),
-        h("th", {}, "radar"), h("th", {}, "steps"), h("th", {}, "updated")),
+      h("tr", {},
+        h("th", { scope: "col" }, "name"), h("th", { scope: "col" }, "type"),
+        h("th", { scope: "col" }, "repo"), h("th", { scope: "col" }, "radar"),
+        h("th", { scope: "col" }, "setup"), h("th", { scope: "col" }, "updated")),
       ps.map(row)));
 }
 
@@ -320,6 +432,8 @@ function projectView() {
       subs.map((s) =>
         h("button", {
           class: "tab" + (state.subtab === s ? " on" : ""),
+          type: "button",
+          "aria-pressed": String(state.subtab === s),
           onclick: () => { state.subtab = s; render(); },
         }, s)),
       h("span", { class: "pid" }, state.project)),
@@ -332,111 +446,159 @@ function projectView() {
 }
 
 function overview() {
-  const box = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
+  const box = h("div", { class: "card" }, loading("state"));
   api(`/projects/${state.project}/state`)
     .then((st) => box.replaceChildren(
       h("h3", {}, "Dependency chips"),
-      h("div", {}, Object.entries(st.chips).map(([k, v]) =>
-        h("span", { class: "chip " + v }, k + ": " + v))),
-      h("h3", {}, "Setup"),
-      h("pre", {}, JSON.stringify(st.steps, null, 2)),
+      h("div", { class: "btnrow" }, Object.entries(st.chips).map(([k, v]) =>
+        h("span", { class: "chip " + v }, k))),
+      h("h3", {}, "Setup pipeline"),
+      Object.keys(st.steps || {}).length
+        ? h("div", { class: "tblwrap" },
+          h("table", {},
+            h("tr", {}, h("th", { scope: "col" }, "step"),
+              h("th", { scope: "col" }, "status")),
+            Object.entries(st.steps).map(([id, status]) => h("tr", {},
+              h("td", {}, id),
+              h("td", { class: "st-" + status }, status)))))
+        : emptyBox("no setup steps yet — import the project to plan them"),
       h("p", { class: "muted" },
-        "Frontier (ready / claimed / closed) arrives with the ledger — WS1 1b.")))
-    .catch((e) => box.replaceChildren(h("p", {}, e.message)));
+        "Run individual steps from the Setup tab; the pipeline is idempotent.")))
+    .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
 function setup() {
-  const box = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
+  const box = h("div", { class: "card" }, loading("setup steps"));
   api(`/projects/${state.project}/setup`)
     .then((steps) => box.replaceChildren(
       h("h3", {}, "Setup pipeline"),
-      h("table", {},
-        h("tr", {}, h("th", {}, "step"), h("th", {}, "name"),
-          h("th", {}, "status"), h("th", {}, "")),
-        steps.map((s) => h("tr", {},
-          h("td", {}, s.id),
-          h("td", {}, s.name),
-          h("td", { class: "st-" + s.status }, s.status + (s.note ? " · " + s.note : "")),
-          h("td", {}, h("button", {
-            onclick: async () => {
-              try {
-                await api(`/projects/${state.project}/setup/run`,
-                  { method: "POST", body: { step: s.id } });
-                render();
-              } catch (e) { banner(e.message); }
-            },
-          }, "run")))))))
-    .catch((e) => box.replaceChildren(h("p", {}, e.message)));
+      h("p", { class: "muted" },
+        "Run steps individually or in order; steps can be toggled off to " +
+        "skip them (idempotent — safe to re-run)."),
+      h("div", { class: "tblwrap" },
+        h("table", {},
+          h("tr", {}, h("th", { scope: "col" }, "step"), h("th", { scope: "col" }, "name"),
+            h("th", { scope: "col" }, "status"), h("th", { scope: "col" }, "enabled"),
+            h("th", { scope: "col" }, "")),
+          steps.map((s) => {
+            const enabled = s.enabled !== false;
+            return h("tr", {},
+              h("td", {}, s.id),
+              h("td", {}, s.name),
+              h("td", { class: "st-" + s.status }, s.status + (s.note ? " · " + s.note : "")),
+              h("td", {}, h("span", { class: "chip " + (enabled ? "green" : "dim") },
+                enabled ? "on" : "off")),
+              h("td", { class: "btnrow" },
+                h("button", {
+                  onclick: async () => {
+                    try {
+                      await api(`/projects/${state.project}/setup/run`,
+                        { method: "POST", body: { step: s.id } });
+                      render();
+                    } catch (e) { banner(e.message); }
+                  },
+                }, "run"),
+                h("button", {
+                  class: "ghost",
+                  onclick: async () => {
+                    try {
+                      await api(`/projects/${state.project}/setup/enable`,
+                        { method: "POST", body: { step: s.id } });
+                      render();
+                    } catch (e) { banner(e.message); }
+                  },
+                }, enabled ? "disable" : "enable")));
+          }))))
+    )
+    .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
 // --- ledger board (WS1 1b) -------------------------------------------------
+/** ①②③ gate legs as colour-coded chips (never a silent pass). */
+function gateCells(b) {
+  const g = b.gate || {};
+  const pr = g.pr || {};
+  const ci = g.ci || {};
+  const ap = g.approval;
+  const chip = (cls, txt, title) =>
+    h("span", { class: "chip " + cls, title: title || "" }, txt);
+  return h("td", {},
+    h("span", { class: "btnrow", style: "margin:0" },
+      chip(pr.merged ? "green" : pr.number ? "amber" : "dim",
+        pr.merged ? "① ✓ #" + pr.number : pr.number ? "① open #" + pr.number : "① —",
+        pr.number ? "PR #" + pr.number + (pr.merged ? " merged" : " not merged")
+                  : "no PR linked"),
+      chip(ci.status === "green" ? "green" : pr.number ? "red" : "dim",
+        ci.status === "green" ? "② ✓" : pr.number ? "② ✗" : "② —",
+        ci.detail || "not polled"),
+      chip(ap ? "green" : "dim", ap ? "③ ✓ @" + ap.by : "③ —",
+        ap ? "approved by " + ap.by : "no human approval")));
+}
+
 function beadRow(b) {
-  const legs = b.gate ? Object.entries(b.gate).filter(([, v]) => v)
-    .map(([k, v]) => `${k}:${typeof v === "object" ? (v.status || (v.by ? "recorded" : "pending")) : v}`)
-    .join(" ") : "";
+  // actions cell: buttons swap to inline forms in place (no window.prompt)
+  const act = (fn) => async () => {
+    try { await fn(); } catch (e) { banner(e.message); }
+  };
+  const actions = h("td", { class: "btnrow", style: "margin:0" });
+  if (b.state === "ready") {
+    actions.replaceChildren(h("button", {
+      onclick: () => actions.replaceChildren(inlineAsk("dev", "claim",
+        act(async (by) => {
+          await api("/ledger/claim", {
+            method: "POST", body: { project: b.project, bead: b.id, by } });
+          render();
+        }))),
+    }, "claim"));
+  } else if (b.state === "claimed" || b.state === "review") {
+    actions.replaceChildren(
+      h("button", {
+        onclick: () => actions.replaceChildren(inlineAsk("", "link",
+          act(async (n) => {
+            await api("/ledger/link-pr", {
+              method: "POST", body: { project: b.project, bead: b.id,
+                                      number: parseInt(n, 10) } });
+            render();
+          }))),
+      }, "link PR"),
+      h("button", {
+        onclick: () => actions.replaceChildren(inlineAsk("dev", "approve",
+          act(async (by) => {
+            await api("/ledger/approve", {
+              method: "POST", body: { project: b.project, bead: b.id, by } });
+            render();
+          }))),
+      }, "approve"));
+    if (b.state === "claimed") {
+      actions.append(h("button", {
+        class: "ghost",
+        onclick: () => actions.replaceChildren(confirmRow("release this claim?",
+          "release", act(async () => {
+            await api("/ledger/release", {
+              method: "POST", body: { project: b.project, bead: b.id } });
+            render();
+          }))),
+      }, "release"));
+    }
+  }
   return h("tr", {},
-    h("td", {}, b.id),
+    h("td", { class: "muted" }, b.id),
     h("td", {}, b.title),
     h("td", { class: "st-" + b.state }, b.state),
-    h("td", { class: "muted" }, b.claim ? `@${b.claim.by} (hb ${b.claim.last_heartbeat})` : "—"),
-    h("td", { class: "muted" }, legs || "—"),
-    h("td", { class: "muted" }, (b.blockers || []).map((x) => x.leg + ": " + x.reason).join("; ")),
-    h("td", {},
-      b.state === "ready" ? h("button", {
-        onclick: async () => {
-          try {
-            await api("/ledger/claim", {
-              method: "POST",
-              body: { project: b.project, bead: b.id, by: prompt("claim as:", "dev") },
-            });
-            render();
-          } catch (e) { banner(e.message); }
-        },
-      }, "claim")
-        : b.state === "claimed" ? h("span", {},
-          h("button", {
-            onclick: async () => {
-              const n = prompt("PR number:");
-              if (!n) return;
-              try {
-                await api("/ledger/link-pr", {
-                  method: "POST",
-                  body: { project: b.project, bead: b.id,
-                          number: parseInt(n, 10) },
-                });
-                render();
-              } catch (e) { banner(e.message); }
-            },
-          }, "link PR"), " ",
-          h("button", {
-            onclick: async () => {
-              try {
-                await api("/ledger/approve", {
-                  method: "POST",
-                  body: { project: b.project, bead: b.id, by: prompt("approve as:", "dev") },
-                });
-                render();
-              } catch (e) { banner(e.message); }
-            },
-          }, "approve"), " ",
-          h("button", {
-            onclick: async () => {
-              try {
-                await api("/ledger/release", {
-                  method: "POST",
-                  body: { project: b.project, bead: b.id },
-                });
-                render();
-              } catch (e) { banner(e.message); }
-            },
-          }, "release"))
-          : "—"));
+    h("td", { class: "muted" },
+      b.claim ? "@" + b.claim.by + " · hb " + shortTs(b.claim.last_heartbeat) : "—"),
+    gateCells(b),
+    h("td", {}, (b.blockers || []).length
+      ? h("span", { class: "btnrow", style: "margin:0" },
+        b.blockers.map((x) => h("span", { class: "chip red" }, x.leg + ": " + x.reason)))
+      : h("span", { class: "muted" }, "—")),
+    actions);
 }
 
 function workView() {
-  const box = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
+  const box = h("div", { class: "card" }, loading("ledger"));
   Promise.all([
     api(`/ledger/beads?project=${state.project}`),
     api("/issues/bridge/status"),
@@ -445,39 +607,42 @@ function workView() {
     box.replaceChildren(
       h("h3", {}, "Ledger — " + state.project),
       h("p", { class: "muted" },
-        "mode: " + (bs.mode) + " · " + beads.length + " beads · " +
-        "3-leg gate: PR merged + CI green + human approval. " +
+        "mode: " + bs.mode + " · " + beads.length + " beads · " +
+        "3-leg gate: ① PR merged ② CI green ③ human approval. " +
         "Unverifiable legs surface as blockers — never a silent pass."),
-      h("button", {
-        style: "margin: 8px 0",
-        onclick: async () => {
-          try { await api("/issues/bridge/sync", { method: "POST", body: { project: state.project } }); banner("bridge synced", "ok"); render(); }
-          catch (e) { banner(e.message); }
-        },
-      }, "sync bridge"),
-      h("button", {
-        style: "margin: 8px 0",
-        onclick: async () => {
-          try { await api("/ledger/poll", { method: "POST", body: {} }); banner("polled", "ok"); render(); }
-          catch (e) { banner(e.message); }
-        },
-      }, "poll tick"),
+      h("div", { class: "btnrow" },
+        h("button", {
+          onclick: async () => {
+            try { await api("/issues/bridge/sync", { method: "POST", body: { project: state.project } }); banner("bridge synced", "ok"); render(); }
+            catch (e) { banner(e.message); }
+          },
+        }, "sync bridge"),
+        h("button", {
+          onclick: async () => {
+            try { await api("/ledger/poll", { method: "POST", body: {} }); banner("polled", "ok"); render(); }
+            catch (e) { banner(e.message); }
+          },
+        }, "poll tick")),
       ...["ready", "claimed", "review", "closed"].map((s) =>
         h("div", {},
           h("h4", {}, s + " (" + byState(s).length + ")"),
-          byState(s).length ? h("table", {},
-            h("tr", {}, h("th", {}, "bead"), h("th", {}, "title"), h("th", {}, "state"),
-              h("th", {}, "claim"), h("th", {}, "legs"), h("th", {}, "blockers"), h("th", {}, "")),
-            byState(s).map(beadRow))
-            : h("p", { class: "muted" }, "none"))),
+          byState(s).length
+            ? h("div", { class: "tblwrap" },
+              h("table", {},
+                h("tr", {}, h("th", { scope: "col" }, "bead"), h("th", { scope: "col" }, "title"),
+                  h("th", { scope: "col" }, "state"), h("th", { scope: "col" }, "claim"),
+                  h("th", { scope: "col" }, "gate"), h("th", { scope: "col" }, "blockers"),
+                  h("th", { scope: "col" }, "")),
+                byState(s).map(beadRow)))
+            : emptyBox("no beads " + s + " yet"))),
     );
-  }).catch((e) => box.replaceChildren(h("p", {}, e.message)));
+  }).catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
 // --- issues / bridge (WS1 1c) ----------------------------------------------
 function issuesView() {
-  const box = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
+  const box = h("div", { class: "card" }, loading("bridge"));
   Promise.all([
     api("/issues/bridge/eligibility?project=" + state.project),
     api("/issues/linked?project=" + state.project),
@@ -486,61 +651,125 @@ function issuesView() {
     box.replaceChildren(
       h("h3", {}, "Issues → Beads (auto bridge)"),
       h("p", { class: "muted" },
-        "mode: " + bs.mode + " · eligibility: " +
-        (rules ? JSON.stringify(rules) : "n/a")),
+        "mode: " + bs.mode + " · eligibility: "),
+      h("div", { class: "btnrow" },
+        rules ? ["repo", "label", "state"].filter((k) => rules[k]).map((k) =>
+          h("span", { class: "chip dim" }, k + ": " + rules[k]))
+              : h("span", { class: "muted" }, "n/a")),
       h("h4", {}, "linked (" + linked.length + ")"),
-      linked.length ? h("table", {},
-        h("tr", {}, h("th", {}, "issue"), h("th", {}, "bead"), h("th", {}, "state"), h("th", {}, "title")),
-        linked.map((l) => h("tr", {},
-          h("td", {}, l.issue ? (l.issue.repo || "") + "#" + l.issue.number : "—"),
-          h("td", { class: "muted" }, l.bead),
-          h("td", {}, l.state),
-          h("td", {}, l.title))))
-        : h("p", { class: "muted" }, "no linked issues — run the bridge sync from the Work tab"),
+      linked.length
+        ? h("div", { class: "tblwrap" },
+          h("table", {},
+            h("tr", {}, h("th", { scope: "col" }, "issue"), h("th", { scope: "col" }, "bead"),
+              h("th", { scope: "col" }, "state"), h("th", { scope: "col" }, "title")),
+            linked.map((l) => h("tr", {},
+              h("td", {}, l.issue ? (l.issue.repo || "") + "#" + l.issue.number : "—"),
+              h("td", { class: "muted" }, l.bead),
+              h("td", { class: "st-" + l.state }, l.state),
+              h("td", {}, l.title)))))
+        : emptyBox("no linked issues — run the bridge sync from the Work tab"),
       h("p", { class: "muted" },
         "The bridge is automatic and idempotent; there is no manual convert " +
         "button (PLAN §3)."));
-  }).catch((e) => box.replaceChildren(h("p", {}, e.message)));
+  }).catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
 // --- generation (WS2) --------------------------------------------------------
+const HARNESS_LIST = ["universal", "kiro", "claude-code", "opencode", "codex", "roo"];
+
 function generateView() {
-  const box = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
-  const ta = h("pre", {}, "loading…");
-  api(`/projects/${state.project}`)
-    .then(async (p) => {
-      const hs = prompt("harnesses (comma-separated: kiro, claude-code, opencode, codex, roo, universal)", "universal");
-      if (!hs) return;
+  const box = h("div", { class: "card" }, loading("project"));
+  const chosen = new Set(["universal"]);
+  const chipsRow = h("div", { class: "btnrow", role: "group",
+                              "aria-label": "target harnesses" });
+  const redrawChips = () => chipsRow.replaceChildren(...HARNESS_LIST.map((hname) => {
+    const on = chosen.has(hname);
+    return h("button", {
+      class: "tab" + (on ? " on" : ""),
+      type: "button",
+      "aria-pressed": String(on),
+      onclick: () => { on ? chosen.delete(hname) : chosen.add(hname); redrawChips(); },
+    }, hname);
+  }));
+  redrawChips();
+
+  const preview = h("div", {});
+  const confirmSlot = h("span", { class: "btnrow" });
+  const runBtn = h("button", { style: "margin-top: 8px", disabled: "disabled" },
+    "preview first");
+  let lastPlan = null;
+
+  const doPreview = async () => {
+    if (!chosen.size) { banner("pick at least one harness"); return; }
+    preview.replaceChildren(loading("preview"));
+    runBtn.disabled = true;
+    runBtn.textContent = "preview first";
+    lastPlan = null;
+    try {
+      const p = await api(`/projects/${state.project}`);
       const plan = await api("/generate/preview", {
         method: "POST",
-        body: { project: p.id, harnesses: hs.split(",").map((s) => s.trim()).filter(Boolean) },
+        body: { project: p.id, harnesses: [...chosen] },
       });
-      ta.replaceChildren(JSON.stringify(plan, null, 2));
-      box.append(h("h3", {}, "Generate preview"), ta,
-        h("button", {
-          style: "margin-top: 8px",
-          onclick: async () => {
-            if (!confirm("Write these files into the project and git-commit?")) return;
-            try {
-              const r = await api("/generate/run", {
-                method: "POST",
-                body: { project: p.id, harnesses: plan.harnesses },
-              });
-              banner("generated: " + r.written.length + " files" + (r.committed ? " (committed)" : ""), "ok");
-              render();
-            } catch (e) { banner(e.message); }
-          },
-        }, "write + commit"));
-    })
-    .catch((e) => { ta.replaceChildren(e.message); });
+      lastPlan = plan;
+      preview.replaceChildren(
+        h("h3", {}, "Generate preview"),
+        h("p", { class: "muted" },
+          "loadout " + plan.loadout + " · " + plan.items + " items · " +
+          plan.files.length + " files across: " + plan.harnesses.join(", ")),
+        plan.files.length
+          ? h("div", { class: "tblwrap" },
+            h("table", {},
+              h("tr", {}, h("th", { scope: "col" }, "path"),
+                h("th", { scope: "col" }, "emitter")),
+              plan.files.map((f) => h("tr", {},
+                h("td", {}, f.path), h("td", { class: "muted" }, f.emitter)))))
+          : emptyBox("no files — the loadout resolved to zero items"),
+        h("div", { class: "btnrow", style: "margin-top: 8px" }, runBtn, confirmSlot));
+      runBtn.disabled = false;
+      runBtn.textContent = "write + commit";
+    } catch (e) {
+      preview.replaceChildren(errBox(e.message));
+    }
+  };
+
+  runBtn.onclick = () => {
+    if (!lastPlan) return;
+    confirmSlot.replaceChildren(confirmRow(
+      "Write " + lastPlan.files.length + " files into the project and git-commit?",
+      "yes, write", async () => {
+        confirmSlot.replaceChildren();
+        try {
+          const r = await api("/generate/run", {
+            method: "POST",
+            body: { project: state.project, harnesses: lastPlan.harnesses },
+          });
+          banner("generated: " + r.written.length + " files" +
+            (r.committed ? " (committed)" : ""), "ok");
+          render();
+        } catch (e) { banner(e.message); }
+      }));
+  };
+
+  api(`/projects/${state.project}`)
+    .then((p) => box.replaceChildren(
+      h("h3", {}, "Generate harness files"),
+      h("p", { class: "muted" },
+        "Compose the project's library loadout into harness-specific files. " +
+        "Preview shows exactly what lands where; writing commits to git."),
+      chipsRow,
+      h("div", { class: "btnrow" },
+        h("button", { onclick: doPreview }, "preview")),
+      preview))
+    .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
 // --- workflow (WS4) -----------------------------------------------------------
 function workflowView() {
-  const box = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
-  const ta = h("textarea", { rows: "14" },
+  const box = h("div", { class: "card" }, loading("workflow"));
+  const ta = h("textarea", { rows: "14", "aria-label": "workflow graph JSON" },
     JSON.stringify({
       nodes: [
         { id: "start", type: "trigger" },
@@ -550,137 +779,159 @@ function workflowView() {
     }, null, 2));
   api("/workflow/runs?project=" + state.project)
     .then((runs) => {
+      const runRow = (r) => {
+        const act = h("td", { class: "btnrow", style: "margin:0" });
+        act.append(h("button", {
+          onclick: async () => {
+            try {
+              const rr = await api("/workflow/step", {
+                method: "POST", body: { run: r.id } });
+              banner("run " + rr.id + " → " + rr.status, "ok");
+              render();
+            } catch (e) { banner(e.message); }
+          },
+        }, "step"));
+        if (r.status === "waiting-approval") {
+          act.append(h("button", {
+            onclick: () => act.replaceChildren(inlineAsk("dev", "approve",
+              async (by) => {
+                try {
+                  const rr = await api("/workflow/approve", {
+                    method: "POST", body: { run: r.id, by } });
+                  banner("run " + rr.id + " → " + rr.status, "ok");
+                  render();
+                } catch (e) { banner(e.message); }
+              })),
+          }, "approve"));
+        }
+        return h("tr", {},
+          h("td", { class: "muted" }, r.id),
+          h("td", { class: "st-" + r.status }, r.status),
+          h("td", {}, h("span", { class: "btnrow", style: "margin:0" },
+            Object.entries(r.nodes || {}).map(([nid, st]) =>
+              h("span", {
+                class: "chip " + (st.status === "done" ? "green"
+                  : st.status === "failed" ? "red" : "dim"),
+                title: nid + ": " + st.status }, nid)))),
+          act);
+      };
       box.replaceChildren(
         h("h3", {}, "Workflow (durable DAG)"),
         h("p", { class: "muted" },
           "Node types: trigger · llm (127.0.0.1:1234) · http · code · logic · human-approve. " +
           "Runs resume across sessions; a node's input hash prevents re-firing succeeded work."),
-        ta,
-        h("button", {
-          style: "margin-top: 8px",
-          onclick: async () => {
-            try {
-              const g = JSON.parse(ta.value);
-              await api("/workflow/graph", {
-                method: "POST",
-                body: { project: state.project, graph: g },
-              });
-              banner("graph saved", "ok");
-            } catch (e) { banner(e.message); }
-          },
-        }, "save graph"),
-        h("button", {
-          style: "margin-top: 8px",
-          onclick: async () => {
-            try {
-              const r = await api("/workflow/start", {
-                method: "POST", body: { project: state.project },
-              });
-              banner("run " + r.id + " → " + r.status, "ok");
-              render();
-            } catch (e) { banner(e.message); }
-          },
-        }, "start run"),
+        h("details", {}, h("summary", {}, "Edit graph JSON"), ta),
+        h("div", { class: "btnrow" },
+          h("button", {
+            onclick: async () => {
+              try {
+                const g = JSON.parse(ta.value);
+                await api("/workflow/graph", {
+                  method: "POST",
+                  body: { project: state.project, graph: g },
+                });
+                banner("graph saved", "ok");
+              } catch (e) { banner(e.message); }
+            },
+          }, "save graph"),
+          h("button", {
+            onclick: async () => {
+              try {
+                const r = await api("/workflow/start", {
+                  method: "POST", body: { project: state.project },
+                });
+                banner("run " + r.id + " → " + r.status, "ok");
+                render();
+              } catch (e) { banner(e.message); }
+            },
+          }, "start run")),
         h("h4", {}, "runs (" + runs.length + ")"),
-        runs.map((r) => h("div", { class: "muted" },
-          r.id + " — " + r.status + ": " +
-          Object.entries(r.nodes).map(([nid, st]) =>
-            `${nid}=${st.status}`).join(" "))),
-        h("button", {
-          style: "margin-top: 8px",
-          onclick: async () => {
-            const rid = prompt("run id to step:", runs[0] && runs[0].id);
-            if (!rid) return;
-            try {
-              const r = await api("/workflow/step", {
-                method: "POST", body: { run: rid },
-              });
-              banner("run " + r.id + " → " + r.status, "ok");
-              render();
-            } catch (e) { banner(e.message); }
-          },
-        }, "step run"),
-        h("button", {
-          style: "margin-top: 8px",
-          onclick: async () => {
-            const rid = prompt("run id to approve:", runs[0] && runs[0].id);
-            if (!rid) return;
-            try {
-              const r = await api("/workflow/approve", {
-                method: "POST", body: { run: rid, by: prompt("as:", "dev") },
-              });
-              banner("run " + r.id + " → " + r.status, "ok");
-              render();
-            } catch (e) { banner(e.message); }
-          },
-        }, "approve run"));
+        runs.length
+          ? h("div", { class: "tblwrap" },
+            h("table", {},
+              h("tr", {}, h("th", { scope: "col" }, "run"),
+                h("th", { scope: "col" }, "status"),
+                h("th", { scope: "col" }, "nodes"), h("th", { scope: "col" }, "")),
+              runs.map(runRow)))
+          : emptyBox("no runs yet — save a graph, then start a run"));
     })
-    .catch((e) => box.replaceChildren(h("p", {}, e.message)));
+    .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
 // --- library (WS2) -------------------------------------------------------------
 function libraryTab() {
-  const items = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
-  const loadouts = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
-  const snaps = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
+  const items = h("div", { class: "card" }, loading("items"));
+  const loadouts = h("div", { class: "card" }, loading("loadouts"));
+  const snaps = h("div", { class: "card" }, loading("snapshots"));
   api("/library/items")
     .then((its) => items.replaceChildren(
       h("h3", {}, "Items (" + its.length + ")"),
-      its.length ? h("table", {},
-        h("tr", {}, h("th", {}, "id"), h("th", {}, "type"), h("th", {}, "name"),
-          h("th", {}, "version"), h("th", {}, "updated")),
-        its.map((i) => h("tr", {},
-          h("td", {}, i.id), h("td", {}, i.type), h("td", {}, i.name),
-          h("td", {}, String(i.version)), h("td", { class: "muted" }, i.updated))))
-        : h("p", { class: "muted" }, "empty — the Foreman seeds on first run"),
+      its.length ? h("div", { class: "tblwrap" },
+        h("table", {},
+          h("tr", {}, h("th", { scope: "col" }, "id"), h("th", { scope: "col" }, "type"),
+            h("th", { scope: "col" }, "name"), h("th", { scope: "col" }, "version"),
+            h("th", { scope: "col" }, "updated")),
+          its.map((i) => h("tr", {},
+            h("td", {}, i.id), h("td", {}, i.type), h("td", {}, i.name),
+            h("td", {}, i.version != null ? String(i.version) : "—"),
+            h("td", { class: "muted" }, shortTs(i.updated))))))
+        : emptyBox("empty — the Foreman seeds on first run"),
       h("p", { class: "muted" },
         "add/edit items via the API or MCP (library.items.add / .edit) — " +
         "six types: rules · skills · agents · mcp · prompts · hooks")))
-    .catch((e) => items.replaceChildren(h("p", {}, e.message)));
+    .catch((e) => items.replaceChildren(errBox(e.message)));
   api("/loadouts")
     .then((los) => loadouts.replaceChildren(
       h("h3", {}, "Loadouts (" + los.length + ")"),
-      los.map((lo) => h("div", {},
+      ...(los.length ? los.map((lo) => h("div", { class: "card", style: "margin: 6px 0" },
         h("strong", {}, lo.id + " — " + (lo.name || "")),
+        h("div", { class: "btnrow" }, (lo.items || []).map((iid) =>
+          h("span", { class: "chip dim" }, iid))),
         h("p", { class: "muted" },
-          "includes " + lo.items.length + " items: " + (lo.items || []).join(", ")),
-        h("p", { class: "muted" },
-          "filter semantics: in iff (matches any include) AND (no exclude)")))))
-    .catch((e) => loadouts.replaceChildren(h("p", {}, e.message)));
+          "filter semantics: in iff (matches any include) AND (no exclude) — " +
+          (lo.items || []).length + " items resolve")))
+        : [emptyBox("no loadouts yet")]),
+      h("p", { class: "muted" },
+        "assign a loadout to a project via POST /loadouts/<id>/assign")))
+    .catch((e) => loadouts.replaceChildren(errBox(e.message)));
   api("/library/snapshots")
     .then((ss) => snaps.replaceChildren(
       h("h3", {}, "Snapshots (" + ss.length + ")"),
-      ss.length ? h("table", {},
-        h("tr", {}, h("th", {}, "ts"), h("th", {}, "kind"), h("th", {}, "note")),
-        ss.slice(-20).map((s) => h("tr", {},
-          h("td", { class: "muted" }, s.ts), h("td", {}, s.kind),
-          h("td", { class: "muted" }, s.note || ""))))
-        : h("p", { class: "muted" }, "none yet"),
+      ss.length ? h("div", { class: "tblwrap" },
+        h("table", {},
+          h("tr", {}, h("th", { scope: "col" }, "ts"), h("th", { scope: "col" }, "kind"),
+            h("th", { scope: "col" }, "note")),
+          ss.slice(-20).reverse().map((s) => h("tr", {},
+            h("td", { class: "muted" }, shortTs(s.ts)), h("td", {}, s.kind),
+            h("td", { class: "muted" }, s.note || "")))))
+        : emptyBox("none yet"),
       h("p", { class: "muted" },
         "restore via POST /library/restore {ts} (cap 50)")))
-    .catch((e) => snaps.replaceChildren(h("p", {}, e.message)));
+    .catch((e) => snaps.replaceChildren(errBox(e.message)));
   return h("div", {}, items, loadouts, snaps);
 }
 
 // --- fleet (WS1 1b cross-project views) ----------------------------------------
 function fleetTab() {
   const mk = (title, path) => {
-    const box = h("div", { class: "card" }, h("p", { class: "muted" }, "loading…"));
+    const box = h("div", { class: "card" }, loading(title.toLowerCase()));
     api(path).then((beads) => box.replaceChildren(
       h("h3", {}, title + " (" + beads.length + ")"),
-      beads.length ? h("table", {},
-        h("tr", {}, h("th", {}, "project"), h("th", {}, "bead"), h("th", {}, "title"),
-          h("th", {}, "state"), h("th", {}, "claim")),
-        beads.map((b) => h("tr", {},
-          h("td", {}, b.project),
-          h("td", { class: "muted" }, b.id),
-          h("td", {}, b.title),
-          h("td", {}, b.state),
-          h("td", { class: "muted" },
-            b.claim ? "@" + b.claim.by : "—"))))
-        : h("p", { class: "muted" }, "none")))
-      .catch((e) => box.replaceChildren(h("p", {}, e.message)));
+      beads.length ? h("div", { class: "tblwrap" },
+        h("table", {},
+          h("tr", {}, h("th", { scope: "col" }, "project"), h("th", { scope: "col" }, "bead"),
+            h("th", { scope: "col" }, "title"), h("th", { scope: "col" }, "state"),
+            h("th", { scope: "col" }, "claim")),
+          beads.map((b) => h("tr", {},
+            h("td", {}, b.project),
+            h("td", { class: "muted" }, b.id),
+            h("td", {}, b.title),
+            h("td", { class: "st-" + b.state }, b.state),
+            h("td", { class: "muted" },
+              b.claim ? "@" + b.claim.by : "—")))))
+        : emptyBox("none")))
+      .catch((e) => box.replaceChildren(errBox(e.message)));
     return box;
   };
   return h("div", {},
@@ -693,8 +944,20 @@ function fleetTab() {
 }
 
 function settingsTab() {
+  const srcNote = h("span", { class: "muted" }, "saving from the form");
+  const syncNote = () => srcNote.textContent = rawDirty
+    ? "saving raw JSON (form edits ignored)" : "saving from the form";
+
   const in0 = {}; // dotted key -> element
-  const reg = (k, el) => { in0[k] = el; return el; };
+  let rawDirty = false; // true once the raw JSON box is edited
+  const reg = (k, el) => {
+    in0[k] = el;
+    // editing any form field re-asserts the form as the source of truth,
+    // so a later raw-JSON edit can't silently shadow it
+    el.addEventListener("input", () => { rawDirty = false; syncNote(); });
+    el.addEventListener("change", () => { rawDirty = false; syncNote(); });
+    return el;
+  };
   const input = (type = "text", ph = "") => {
     const el = h("input", { type });
     if (ph) el.placeholder = ph;
@@ -710,9 +973,8 @@ function settingsTab() {
   };
   const num = (k, label, hint) => field(label, k, input("number"), hint);
 
-  const raw = h("textarea", { rows: "12" });
-  let rawDirty = false;
-  raw.addEventListener("input", () => { rawDirty = true; });
+  const raw = h("textarea", { rows: "12", "aria-label": "settings raw JSON" });
+  raw.addEventListener("input", () => { rawDirty = true; syncNote(); });
 
   const gh = h("div", { class: "card" },
     h("h3", {}, "GitHub"),
@@ -747,14 +1009,17 @@ function settingsTab() {
 
   const box = h("div", { class: "cards" }, gh, ld, h("div", { class: "card" }, wf, gw, adv));
 
+  const loadNote = h("p", { class: "muted" }, loading("settings"));
   api("/settings").then((s) => {
+    loadNote.replaceChildren();
     for (const [k, el] of Object.entries(in0)) {
       const v = k.split(".").reduce((o, p) => (o || {})[p], s);
       if (el.type === "checkbox") el.checked = !!v;
       else if (v != null) el.value = v;
     }
     raw.value = JSON.stringify(s, null, 2);
-  }).catch((e) => { banner(e.message); });
+    rawDirty = false;
+  }).catch((e) => loadNote.replaceChildren(errBox(e.message)));
 
   const save = h("button", {}, "Save");
   save.onclick = async () => {
@@ -784,13 +1049,18 @@ function settingsTab() {
       const m = in0["workflow.model"].value;
       if (m) doc.workflow = { model: m };
     }
+    save.disabled = true;
     try {
       await api("/settings", { method: "POST", body: doc });
       banner("saved", "ok");
+      rawDirty = false;
+      syncNote();
     } catch (e) { banner(e.message); }
+    finally { save.disabled = false; }
   };
 
-  return h("div", {}, box, h("div", { style: "margin-top: 10px" }, save));
+  return h("div", {}, loadNote, box,
+    h("div", { class: "btnrow", style: "margin-top: 10px" }, save, srcNote));
 }
 
 function mount(el) {

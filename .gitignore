@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 data/
 outbox/
+.playwright-mcp/
