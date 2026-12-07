@@ -156,7 +156,8 @@ def project_state(project):
     else:
         chips["harnesses"] = "amber"
     return {"id": project["id"], "chips": chips,
-            "steps": {s["id"]: s["status"] for s in project["steps"]},
+            "steps": [{"id": s["id"], "status": s["status"],
+                       "note": s.get("note")} for s in project["steps"]],
             "frontier": None,   # filled by the ledger (WS1 1b)
             "updated": project.get("updated")}
 
@@ -174,19 +175,46 @@ def run_step(store, pid, step_id=None):
                 continue
             if not s["enabled"]:
                 s["status"] = "disabled"
+                s["note"] = "step disabled — enable it to run"
                 results.append(s)
                 continue
             s["last_run"] = _now()
             if s["id"] == "git-baseline":
+                repo = proj["repo"]
                 det = (detect(proj["path"]) if proj.get("path")
                        else {"github_remote": None})
-                s["status"] = "done" if det.get("github_remote") else "failed"
-                if not proj["repo"].get("owner") and det.get("github_remote"):
-                    o, _, r = det["github_remote"].partition("/")
-                    proj["repo"]["owner"] = o
-                    proj["repo"]["repo"] = r
-                    proj["repo"]["baseline"] = (
-                        det.get("baseline") or proj["repo"].get("baseline"))
+                if det.get("error"):
+                    s["status"] = "failed"
+                    s["note"] = det["error"]
+                elif det.get("github_remote"):
+                    s["status"] = "done"
+                    if not repo.get("owner"):
+                        o, _, r = det["github_remote"].partition("/")
+                        repo["owner"] = o
+                        repo["repo"] = r
+                        repo["baseline"] = (det.get("baseline")
+                                            or repo.get("baseline"))
+                        s["note"] = "detected %s/%s from origin" % (o, r)
+                    else:
+                        s["note"] = "git origin remote present"
+                else:
+                    # every failure says why and what to do — no silent red
+                    s["status"] = "failed"
+                    if proj.get("path"):
+                        s["note"] = ("no GitHub origin remote in %s — add one "
+                                     "(git remote add origin "
+                                     "git@github.com:owner/repo.git) or import "
+                                     "the folder instead" % proj["path"])
+                    elif repo.get("owner"):
+                        s["note"] = ("no local folder to check — git-baseline "
+                                     "needs a clone; set a Local folder or "
+                                     "import the repo (owner/repo are set, so "
+                                     "the bridge and gate can reach it)")
+                    else:
+                        s["note"] = ("no local folder and no GitHub owner/repo "
+                                     "set — give the project a Local folder "
+                                     "(or import it), or set owner/repo for "
+                                     "bridge/gate access")
             elif s["id"] == "radar-onboard":
                 if proj.get("path"):
                     mpath = os.path.join(proj["path"], MARKER_FILE)
@@ -205,8 +233,11 @@ def run_step(store, pid, step_id=None):
                 s["note"] = "config-emit lands in WS2"
             else:
                 s["status"] = "failed"
+                s["note"] = "unknown step: %s" % s["id"]
             proj["updated"] = _now()
             results.append(s)
+        if step_id and not results:
+            raise ValueError("no such step: %s" % step_id)
         return results
 
     return store.save(mut)

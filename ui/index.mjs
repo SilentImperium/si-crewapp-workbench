@@ -238,7 +238,7 @@ function style() {
     .siwb .st-needs-run, .siwb .st-ready, .siwb .st-claimed, .siwb .st-review { color: #fbbf24; }
     .siwb .st-running { color: #67e8f9; text-shadow: 0 0 8px rgba(103,232,249,.35); }
     .siwb .st-waiting, .siwb .st-waiting-approval { color: #fbbf24; }
-    .siwb .st-pending { color: #64748b; }
+    .siwb .st-pending, .siwb .st-disabled { color: #64748b; }
     .siwb .muted { color: #64748b; }
     .siwb .spin {
       display: inline-block; width: 12px; height: 12px; margin-right: 8px;
@@ -521,14 +521,15 @@ function overview() {
       h("div", { class: "btnrow" }, Object.entries(st.chips).map(([k, v]) =>
         h("span", { class: "chip " + v }, k))),
       h("h3", {}, "Setup pipeline"),
-      Object.keys(st.steps || {}).length
+      (st.steps || []).length
         ? h("div", { class: "tblwrap" },
           h("table", {},
             h("tr", {}, h("th", { scope: "col" }, "step"),
               h("th", { scope: "col" }, "status")),
-            Object.entries(st.steps).map(([id, status]) => h("tr", {},
-              h("td", {}, id),
-              h("td", { class: "st-" + status }, status)))))
+            st.steps.map((s) => h("tr", {},
+              h("td", {}, s.id),
+              h("td", { class: "st-" + s.status },
+                s.status + (s.note ? " · " + s.note : ""))))))
         : emptyBox("no setup steps yet — import the project to plan them"),
       h("p", { class: "muted" },
         "Run individual steps from the Setup tab; the pipeline is idempotent.")))
@@ -561,9 +562,23 @@ function setup() {
                 h("button", {
                   onclick: async () => {
                     try {
-                      await api(`/projects/${state.project}/setup/run`,
+                      const out = await api(
+                        `/projects/${state.project}/setup/run`,
                         { method: "POST", body: { step: s.id } });
                       render();
+                      // a 200 with a failed step is still a failure the user
+                      // must see — banner the notes, not just HTTP errors
+                      const failed = (out || []).filter((r) => r.status === "failed");
+                      if (failed.length) {
+                        banner(failed.map((r) => r.id + ": " + (r.note || "failed"))
+                          .join(" · "));
+                      } else {
+                        const notes = (out || []).filter((r) => r.note);
+                        if (notes.length) {
+                          banner(notes.map((r) => r.id + ": " + r.note)
+                            .join(" · "), "ok");
+                        }
+                      }
                     } catch (e) { banner(e.message); }
                   },
                 }, "run"),
