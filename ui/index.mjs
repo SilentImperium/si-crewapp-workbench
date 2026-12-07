@@ -327,6 +327,44 @@ function style() {
     .siwb .st-running { color: #67e8f9; text-shadow: 0 0 8px rgba(103,232,249,.35); }
     .siwb .st-waiting, .siwb .st-waiting-approval { color: #fbbf24; }
     .siwb .st-pending, .siwb .st-disabled { color: #64748b; }
+    /* --- setup pipeline: vertical stepper with a status rail ------------ */
+    .siwb .pipeline { display: flex; flex-direction: column; margin: 4px 0 10px; }
+    .siwb .pstep {
+      position: relative; display: flex; gap: 12px; align-items: flex-start;
+      padding: 9px 2px 9px 18px; border-left: 2px solid rgba(148,163,184,.25);
+    }
+    .siwb .pstep:last-child { padding-bottom: 4px; }
+    .siwb .pdot {
+      position: absolute; left: -8px; top: 12px; width: 14px; height: 14px;
+      border-radius: 50%; border: 2px solid #64748b; background: #0a0e1a;
+      box-sizing: border-box;
+    }
+    .siwb .pstep.st-done { border-left-color: rgba(74,222,128,.45); }
+    .siwb .pstep.st-done .pdot { border-color: #4ade80; background: rgba(74,222,128,.25); box-shadow: 0 0 10px rgba(74,222,128,.45); }
+    .siwb .pstep.st-failed { border-left-color: rgba(248,113,113,.45); }
+    .siwb .pstep.st-failed .pdot { border-color: #f87171; background: rgba(248,113,113,.25); box-shadow: 0 0 10px rgba(248,113,113,.45); }
+    .siwb .pstep.st-needs-run { border-left-color: rgba(251,191,36,.4); }
+    .siwb .pstep.st-needs-run .pdot { border-color: #fbbf24; background: rgba(251,191,36,.2); }
+    .siwb .pstep.st-disabled, .siwb .pstep.st-pending { border-left-color: rgba(148,163,184,.2); }
+    .siwb .prow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .siwb .pnum {
+      color: #475569; font-size: 11px; min-width: 14px;
+      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+    }
+    .siwb .pname { color: #e2e8f0; font-weight: 600; font-size: 13px; }
+    .siwb .pidmono {
+      color: #64748b; font-size: 11px;
+      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+    }
+    .siwb .pnote { color: #94a3b8; font-size: 12px; margin-top: 4px; }
+    .siwb .pacts { margin: 0 0 0 auto; align-self: center; }
+    /* --- danger zone card ------------------------------------------------ */
+    .siwb .card.dangercard { border-color: rgba(248,113,113,.3); }
+    .siwb .card.dangercard:hover {
+      border-color: rgba(248,113,113,.6);
+      box-shadow: 0 0 24px rgba(248,113,113,.14), inset 0 0 16px rgba(248,113,113,.04);
+    }
+    .siwb .card h3.danger-h { color: #f87171; text-shadow: 0 0 8px rgba(248,113,113,.35); }
     .siwb .muted { color: #64748b; }
     .siwb .spin {
       display: inline-block; width: 12px; height: 12px; margin-right: 8px;
@@ -1072,56 +1110,98 @@ function projectView() {
               : workflowView());
 }
 
+/**
+ * The setup pipeline as a vertical stepper: status rail + dot per step,
+ * name / id / status chip, note underneath, and — when `pid` is given —
+ * run and disable actions on the right. Read-only when pid is null
+ * (the Overview tab); Setup passes the project id.
+ */
+function pipelineView(steps, pid) {
+  if (!steps || !steps.length) {
+    return emptyBox("no setup steps yet — import the project to plan them");
+  }
+  const chipCls = (s) => s === "done" ? "green" : s === "failed" ? "red"
+    : s === "needs-run" ? "amber" : "dim";
+  const runStep = (s) => async () => {
+    try {
+      const out = await api(`/projects/${pid}/setup/run`,
+        { method: "POST", body: { step: s.id } });
+      render();
+      // a 200 with a failed step is still a failure the user must see —
+      // banner the notes, not just HTTP errors
+      const failed = (out || []).filter((r) => r.status === "failed");
+      if (failed.length) {
+        banner(failed.map((r) => r.id + ": " + (r.note || "failed")).join(" · "));
+      } else {
+        const notes = (out || []).filter((r) => r.note);
+        if (notes.length) {
+          banner(notes.map((r) => r.id + ": " + r.note).join(" · "), "ok");
+        }
+      }
+    } catch (e) { banner(e.message); }
+  };
+  const toggleStep = (s, enabled) => async () => {
+    try {
+      await api(`/projects/${pid}/setup/enable`,
+        { method: "POST", body: { step: s.id } });
+      render();
+    } catch (e) { banner(e.message); }
+  };
+  return h("div", { class: "pipeline" }, steps.map((s, i) => {
+    const enabled = s.enabled !== false;
+    return h("div", { class: "pstep st-" + s.status },
+      h("span", { class: "pdot", "aria-hidden": "true" }),
+      h("div", { class: "pbody" },
+        h("div", { class: "prow" },
+          h("span", { class: "pnum" }, String(i + 1)),
+          h("span", { class: "pname" }, s.name || s.id),
+          h("span", { class: "pidmono" }, s.id),
+          h("span", { class: "chip " + chipCls(s.status) }, s.status),
+          !enabled ? h("span", { class: "chip dim", title: "step toggled off" },
+            "off") : null),
+        s.note ? h("div", { class: "pnote" }, s.note) : null),
+      pid ? h("div", { class: "pacts btnrow" },
+        h("button", { onclick: runStep(s) }, "run"),
+        h("button", { class: "ghost", onclick: toggleStep(s, enabled) },
+          enabled ? "disable" : "enable")) : null);
+  }));
+}
+
 function overview() {
   const box = h("div", { class: "card" }, loading("state"));
-  Promise.all([api(`/projects/${state.project}/state`),
-               api(`/projects/${state.project}`)])
-    .then(([st, proj]) => box.replaceChildren(
+  api(`/projects/${state.project}/state`)
+    .then((st) => box.replaceChildren(
       h("h3", {}, "Dependency chips"),
       h("div", { class: "btnrow" }, Object.entries(st.chips).map(([k, v]) =>
         h("span", { class: "chip " + v }, k))),
       h("h3", {}, "Setup pipeline"),
-      (st.steps || []).length
-        ? h("div", { class: "tblwrap" },
-          h("table", {},
-            h("tr", {}, h("th", { scope: "col" }, "step"),
-              h("th", { scope: "col" }, "status")),
-            st.steps.map((s) => h("tr", {},
-              h("td", {}, s.id),
-              h("td", { class: "st-" + s.status },
-                s.status + (s.note ? " · " + s.note : ""))))))
-        : emptyBox("no setup steps yet — import the project to plan them"),
+      pipelineView(st.steps, null),
       h("p", { class: "muted" },
-        "Run individual steps from the Setup tab; the pipeline is idempotent."),
-      h("h3", {}, "Update project"),
-      h("p", { class: "muted" },
-        "Fix the record in place — no recreate needed. With owner+repo set, "
-        + "the git-baseline step will git init the folder and wire the origin "
-        + "remote for you."),
-      updForm(proj),
-      h("h3", {}, "Remove project"),
-      h("p", { class: "muted" },
-        "Drops the record from the workbench. The local folder is never "
-        + "touched unless you explicitly choose to delete it — that takes "
-        + "typing the project id."),
-      removeFlow(proj.id, proj.path, async (deleteFiles) => {
-        const r = await api(`/projects/${proj.id}/remove`, {
-          method: "POST", body: { delete_files: deleteFiles } });
-        // render() first, then banner() — render replaces root's children,
-        // so a banner prepended before it would be wiped instantly
-        state.project = null;
-        state.tab = "projects";
-        render();
-        banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
-      })))
+        "Run individual steps from the Setup tab; the pipeline is idempotent.")))
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
-function updForm(proj) {
+function updForm(proj, ident) {
   const f = (name, label, val) =>
     h("label", { class: "f" }, label + " ",
       h("input", { type: "text", name, value: val || "" }));
+  // owner unset + GitHub identities from OAuth in hand -> offer them as a
+  // pick-list (blank included, in case the owner is deliberately empty).
+  // No identities (no token, API down) -> plain text field as before.
+  const ids = ident
+    ? [...new Set([ident.login, ...(ident.orgs || [])].filter(Boolean))] : [];
+  const ownerField = () => {
+    if (proj.repo.owner || !ids.length) {
+      return f("owner", "GitHub owner", proj.repo.owner);
+    }
+    return h("label", { class: "f" }, "GitHub owner ",
+      h("select", { name: "owner" },
+        h("option", { value: "" }, "(blank — leave unset)"),
+        ids.map((v) => h("option", { value: v }, v))),
+      h("span", { class: "hint" },
+        "identities from your GitHub OAuth (Settings → GitHub)"));
+  };
   return h("form", {
     onsubmit: async (e) => {
       e.preventDefault();
@@ -1142,70 +1222,51 @@ function updForm(proj) {
     },
   },
     f("path", "Local folder", proj.path),
-    f("owner", "GitHub owner", proj.repo.owner),
-    f("repo", "GitHub repo", proj.repo.repo),
+    ownerField(),
+    f("repo", "Github Repo Name", proj.repo.repo),
     f("baseline", "Baseline", proj.repo.baseline),
     f("crew", "Crew", proj.radar.crew),
     h("button", {}, "Save"));
 }
 
 function setup() {
-  const box = h("div", { class: "card" }, loading("setup steps"));
-  api(`/projects/${state.project}/setup`)
-    .then((steps) => box.replaceChildren(
-      h("h3", {}, "Setup pipeline"),
-      h("p", { class: "muted" },
-        "Run steps individually or in order; steps can be toggled off to " +
-        "skip them (idempotent — safe to re-run)."),
-      h("div", { class: "tblwrap" },
-        h("table", {},
-          h("tr", {}, h("th", { scope: "col" }, "step"), h("th", { scope: "col" }, "name"),
-            h("th", { scope: "col" }, "status"), h("th", { scope: "col" }, "enabled"),
-            h("th", { scope: "col" }, "")),
-          steps.map((s) => {
-            const enabled = s.enabled !== false;
-            return h("tr", {},
-              h("td", {}, s.id),
-              h("td", {}, s.name),
-              h("td", { class: "st-" + s.status }, s.status + (s.note ? " · " + s.note : "")),
-              h("td", {}, h("span", { class: "chip " + (enabled ? "green" : "dim") },
-                enabled ? "on" : "off")),
-              h("td", { class: "btnrow" },
-                h("button", {
-                  onclick: async () => {
-                    try {
-                      const out = await api(
-                        `/projects/${state.project}/setup/run`,
-                        { method: "POST", body: { step: s.id } });
-                      render();
-                      // a 200 with a failed step is still a failure the user
-                      // must see — banner the notes, not just HTTP errors
-                      const failed = (out || []).filter((r) => r.status === "failed");
-                      if (failed.length) {
-                        banner(failed.map((r) => r.id + ": " + (r.note || "failed"))
-                          .join(" · "));
-                      } else {
-                        const notes = (out || []).filter((r) => r.note);
-                        if (notes.length) {
-                          banner(notes.map((r) => r.id + ": " + r.note)
-                            .join(" · "), "ok");
-                        }
-                      }
-                    } catch (e) { banner(e.message); }
-                  },
-                }, "run"),
-                h("button", {
-                  class: "ghost",
-                  onclick: async () => {
-                    try {
-                      await api(`/projects/${state.project}/setup/enable`,
-                        { method: "POST", body: { step: s.id } });
-                      render();
-                    } catch (e) { banner(e.message); }
-                  },
-                }, enabled ? "disable" : "enable")));
-          }))))
-    )
+  const box = h("div", {}, loading("setup"));
+  Promise.all([
+    api(`/projects/${state.project}/setup`),
+    api(`/projects/${state.project}`),
+    // identities for the owner pick-list; null when OAuth has none (or down)
+    api("/github/identity").catch(() => null),
+  ])
+    .then(([steps, proj, ident]) => box.replaceChildren(
+      h("div", { class: "card" },
+        h("h3", {}, "Setup pipeline"),
+        h("p", { class: "muted" },
+          "Run steps individually or in order; steps can be toggled off to " +
+          "skip them (idempotent — safe to re-run)."),
+        pipelineView(steps, state.project)),
+      h("div", { class: "card formcard" },
+        h("h3", {}, "Update project"),
+        h("p", { class: "muted" },
+          "Fix the record in place — no recreate needed. With owner+repo set, "
+          + "the git-baseline step will git init the folder and wire the "
+          + "origin remote for you."),
+        updForm(proj, ident)),
+      h("div", { class: "card dangercard" },
+        h("h3", { class: "danger-h" }, "Danger"),
+        h("p", { class: "muted" },
+          "Drops the record from the workbench. The local folder is never "
+          + "touched unless you explicitly choose to delete it — that takes "
+          + "typing the project id."),
+        removeFlow(proj.id, proj.path, async (deleteFiles) => {
+          const r = await api(`/projects/${proj.id}/remove`, {
+            method: "POST", body: { delete_files: deleteFiles } });
+          // render() first, then banner() — render replaces root's children,
+          // so a banner prepended before it would be wiped instantly
+          state.project = null;
+          state.tab = "projects";
+          render();
+          banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
+        }))))
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
