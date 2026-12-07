@@ -111,7 +111,7 @@ function style() {
       letter-spacing: .12em; text-transform: uppercase; color: #94a3b8;
     }
     .siwb label.f { display: block; margin: 8px 0; color: #94a3b8; font-size: 12px; }
-    .siwb input[type=text] {
+    .siwb input[type=text], .siwb input[type=number] {
       width: 100%; box-sizing: border-box;
       background: rgba(5,7,18,.72); color: #e2e8f0;
       border: 1px solid rgba(34,211,238,.28);
@@ -119,11 +119,20 @@ function style() {
       font: 13px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
       transition: border-color .2s ease, box-shadow .2s ease;
     }
-    .siwb input[type=text]:focus {
+    .siwb input[type=text]:focus, .siwb input[type=number]:focus {
       border-color: rgba(34,211,238,.75);
       box-shadow: 0 0 0 3px rgba(34,211,238,.16), 0 0 18px rgba(34,211,238,.25);
       outline: none;
     }
+    .siwb input[type=checkbox] { accent-color: #22d3ee; width: 15px; height: 15px; }
+    .siwb .check { display: flex; align-items: center; gap: 7px; color: #cbd5e1; margin: 10px 0; }
+    .siwb .hint { display: block; color: #64748b; font-size: 11px; margin: 3px 0 0; }
+    .siwb details { margin-top: 14px; }
+    .siwb summary {
+      cursor: pointer; color: #67e8f9; font-size: 11px; font-weight: 700;
+      letter-spacing: .12em; text-transform: uppercase;
+    }
+    .siwb summary:hover { text-shadow: 0 0 8px rgba(34,211,238,.5); }
     .siwb button {
       background: linear-gradient(135deg, #4ade80, #22d3ee 70%, #818cf8);
       border: 1px solid rgba(34,211,238,.6);
@@ -684,24 +693,104 @@ function fleetTab() {
 }
 
 function settingsTab() {
-  const ta = h("textarea", { rows: "20" }, "loading…");
-  api("/settings")
-    .then((s) => { ta.value = JSON.stringify(s, null, 2); })
-    .catch((e) => { ta.value = String(e); });
-  return h("div", { class: "card" },
-    h("h3", {}, "Settings (JSON)"),
-    ta,
-    h("button", {
-      style: "margin-top: 8px",
-      onclick: async () => {
-        try {
-          await api("/settings", {
-            method: "POST", body: JSON.parse(ta.value),
-          });
-          banner("saved", "ok");
-        } catch (e) { banner(e.message); }
-      },
-    }, "Save"));
+  const in0 = {}; // dotted key -> element
+  const reg = (k, el) => { in0[k] = el; return el; };
+  const input = (type = "text", ph = "") => {
+    const el = h("input", { type });
+    if (ph) el.placeholder = ph;
+    return el;
+  };
+  const field = (label, k, el, hint) =>
+    h("label", { class: "f" }, label + " ", reg(k, el),
+      hint ? h("span", { class: "hint" }, hint) : null);
+  const check = (k, label, hint) => {
+    const c = h("input", { type: "checkbox" });
+    return h("label", { class: "f check" }, reg(k, c), " " + label,
+      hint ? h("span", { class: "hint" }, hint) : null);
+  };
+  const num = (k, label, hint) => field(label, k, input("number"), hint);
+
+  const raw = h("textarea", { rows: "12" });
+  let rawDirty = false;
+  raw.addEventListener("input", () => { rawDirty = true; });
+
+  const gh = h("div", { class: "card" },
+    h("h3", {}, "GitHub"),
+    field("Client ID", "github.client_id", input("text", "BYO — register a GitHub OAuth App"),
+      "OAuth App client id (repo scope). Leave blank to use the shipped default."),
+    field("Scope", "github.scope", input("text")),
+    field("Token file", "github.token_file", input("text")),
+    num("github.poll_minutes", "Poll interval (min)"),
+    check("github.mock", "Mock mode", "offline: issues/PRs/CI served from <data-dir>/mock-github.json"),
+    check("github.no_ci_pass", "no-CI repos pass leg ②", "locked gate behaviour: a repo without CI counts as green"),
+  );
+  const ld = h("div", { class: "card" },
+    h("h3", {}, "Ledger"),
+    num("ledger.lease_minutes", "Lease (min)"),
+    num("ledger.heartbeat_minutes", "Heartbeat (min)"),
+    num("ledger.stale_factor", "Stale factor", "a claim goes stale at 2× the heartbeat"),
+  );
+  const wf = h("div", { class: "card" },
+    h("h3", {}, "Workflow"),
+    field("LLM model", "workflow.model", input("text", "qwen3.8-27b"),
+      "model id for llm nodes — the local inference server at 127.0.0.1:1234"),
+  );
+  const gw = h("div", { class: "card" },
+    h("h3", {}, "Gateway / OAuth"),
+    field("Bridge label", "bridge.label", input("text")),
+    num("oauth.port", "PKCE loopback port", "127.0.0.1 only — the OAuth callback target"),
+    field("Outbox dir", "gateway.outbox", input("text")),
+  );
+  const adv = h("details", {},
+    h("summary", {}, "Advanced — raw JSON"),
+    raw);
+
+  const box = h("div", { class: "cards" }, gh, ld, h("div", { class: "card" }, wf, gw, adv));
+
+  api("/settings").then((s) => {
+    for (const [k, el] of Object.entries(in0)) {
+      const v = k.split(".").reduce((o, p) => (o || {})[p], s);
+      if (el.type === "checkbox") el.checked = !!v;
+      else if (v != null) el.value = v;
+    }
+    raw.value = JSON.stringify(s, null, 2);
+  }).catch((e) => { banner(e.message); });
+
+  const save = h("button", {}, "Save");
+  save.onclick = async () => {
+    let doc;
+    if (rawDirty) {
+      try { doc = JSON.parse(raw.value); }
+      catch (e) { banner("raw JSON invalid: " + e.message); return; }
+    } else {
+      doc = {
+        github: {
+          client_id: in0["github.client_id"].value,
+          scope: in0["github.scope"].value || "repo",
+          token_file: in0["github.token_file"].value || "github-token",
+          poll_minutes: Number(in0["github.poll_minutes"].value) || 5,
+          mock: in0["github.mock"].checked,
+          no_ci_pass: in0["github.no_ci_pass"].checked,
+        },
+        ledger: {
+          lease_minutes: Number(in0["ledger.lease_minutes"].value) || 30,
+          heartbeat_minutes: Number(in0["ledger.heartbeat_minutes"].value) || 5,
+          stale_factor: Number(in0["ledger.stale_factor"].value) || 2,
+        },
+        bridge: { label: in0["bridge.label"].value || "bead" },
+        oauth: { port: Number(in0["oauth.port"].value) || 8742 },
+        gateway: { outbox: in0["gateway.outbox"].value || "outbox" },
+      };
+      const m = in0["workflow.model"].value;
+      if (m) doc.workflow = { model: m };
+    }
+    try {
+      await api("/settings", { method: "POST", body: doc });
+      banner("saved", "ok");
+    } catch (e) { banner(e.message); }
+  };
+
+  return h("div", {}, box, h("div", { style: "margin-top: 10px" }, save));
 }
 
 function mount(el) {
