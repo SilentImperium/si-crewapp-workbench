@@ -126,8 +126,8 @@ def _route(method, path, body=None):
             raise ValueError("token_file must be a plain filename "
                              "(e.g. github-token) — it names the file the "
                              "token is stored under; it is not the token. "
-                             "Paste tokens with Settings → GitHub → "
-                             "Install token.")
+                             "Install the token via Authorize (device "
+                             "flow) in Settings → GitHub.")
         return tf
 
     if p == "/github/token" and m == "GET":
@@ -139,6 +139,22 @@ def _route(method, path, body=None):
         present = os.path.exists(path)
         return 200, {"present": present, "token_file": tf, "path": path,
                      "bytes": os.path.getsize(path) if present else 0}
+    if p == "/github/token" and m == "DELETE":
+        # Deauthorise: remove the token file. Refuses path traversal by the
+        # same rules as the install route, and only deletes a file that
+        # really exists inside the data dir.
+        try:
+            tf = _token_file_name(_STORE.load())
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        path = os.path.join(_DATA_DIR, tf)
+        if not os.path.exists(path):
+            return 404, {"error": "no token to remove — run Authorize first"}
+        try:
+            os.remove(path)
+        except OSError as e:
+            return 500, {"error": "could not remove the token file: %s" % e}
+        return 200, {"removed": True, "path": path}
     if p == "/github/token" and m == "POST":
         tok = ((body or {}).get("token") or "").strip()
         if not tok:

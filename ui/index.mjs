@@ -1356,8 +1356,8 @@ function settingsTab() {
   refreshOwnerSel([]); // "— none set —" until settings/discovery fill it
 
   // GitHub identity discovery — needs a token; the discovered identities
-  // (login + orgs) become the options of the Default owner dropdown right
-  // below this block.
+  // (login + orgs) become the options of the Default owner dropdown in
+  // the same row as this button.
   const identBox = h("div", {});
   const identBtn = h("button", {
     type: "button", class: "ghost",
@@ -1374,7 +1374,7 @@ function settingsTab() {
         h("p", { class: "muted", style: "margin:8px 0 6px" },
           "signed in as ", h("b", {}, r.login || "?"),
           r.name && r.name !== r.login ? " (" + r.name + ")" : "",
-          " — the identities are now in the Default owner dropdown below; "
+          " — the identities are now in the Default owner dropdown above; "
           + "pick one and press Save:"),
       );
     } catch (e) {
@@ -1386,7 +1386,8 @@ function settingsTab() {
 
   // Token status. The token lives in a FILE under the app data dir (the
   // device flow writes it there); the "Token file" field above is that
-  // file's NAME. Status never shows the token itself.
+  // file's NAME. Status never shows the token itself. It also drives the
+  // Authorize/Deauthorise button below: present -> Deauthorise.
   const tokStatus = h("div", { class: "hint" });
   const refreshTok = () => {
     api("/github/token").then((r) => {
@@ -1396,6 +1397,7 @@ function settingsTab() {
         : h("span", { class: "dangerhint" },
             "✗ no token yet — expected at ", h("code", {}, r.path),
             " — click Authorize GitHub to install one"));
+      setAuthMode(r.present ? "deauth" : "auth");
     }).catch((e) => tokStatus.replaceChildren(errBox(e.message)));
   };
 
@@ -1516,6 +1518,45 @@ function settingsTab() {
     }
   };
 
+  // Authorize <-> Deauthorise share one slot; refreshTok picks the mode
+  // from the token's presence. Deauthorise removes the token file behind
+  // a yes/cancel confirm (reversible: Authorize again any time).
+  const authSlot = h("div", { class: "btnrow" }, authBtn);
+  const setAuthMode = (mode) => {
+    if (mode === "deauth") {
+      const deBtn = h("button", {
+        type: "button", class: "ghost",
+        title: "remove the stored token file — Authorize again any time",
+      }, "Deauthorise");
+      deBtn.onclick = () => {
+        const yes = h("button", {}, "deauthorise");
+        const no = h("button", { class: "ghost", "aria-label": "cancel" },
+          "cancel");
+        yes.onclick = async () => {
+          yes.disabled = true;
+          try {
+            await api("/github/token", { method: "DELETE" });
+            identBox.replaceChildren();
+            banner("deauthorised — token file removed; "
+              + "Authorize again any time", "ok");
+            refreshTok();  // status now missing -> slot flips back
+          } catch (e) {
+            banner(e.message);
+            setAuthMode("deauth");  // stay put, re-render the button
+          }
+        };
+        no.onclick = () => setAuthMode("deauth");  // restore the button
+        authSlot.replaceChildren(
+          h("span", { class: "inlineform" },
+            h("span", { class: "muted" }, "remove the stored GitHub token?"),
+            yes, no));
+      };
+      authSlot.replaceChildren(deBtn);
+    } else {
+      authSlot.replaceChildren(authBtn);
+    }
+  };
+
   const gh = h("div", { class: "card" },
     h("h3", {}, "GitHub"),
     field("Client ID", "github.client_id", input("text", "BYO — register a GitHub OAuth App"),
@@ -1525,13 +1566,15 @@ function settingsTab() {
       "the NAME of the file (under the app data dir) the token is stored in — "
       + "Authorize (device flow) writes it there. NOT the token itself."),
     tokStatus,
-    h("div", { class: "btnrow" }, authBtn),
+    authSlot,
     devBox,
-    h("div", { class: "btnrow" }, identBtn),
+    h("div", { class: "modelrow" }, "Default owner",
+      h("div", { class: "ctl" },
+        reg("github.default_owner", ownerSel), identBtn),
+      h("span", { class: "hint" },
+        "fallback owner when creating/importing a project without one — "
+        + "Discover GitHub identity fills this dropdown")),
     identBox,
-    field("Default owner", "github.default_owner", ownerSel,
-      "fallback owner when creating/importing a project without one — "
-      + "Discover GitHub identity fills this dropdown"),
     num("github.poll_minutes", "Poll interval (min)"),
     check("github.mock", "Mock mode", "offline: issues/PRs/CI served from <data-dir>/mock-github.json"),
     check("github.no_ci_pass", "no-CI repos pass leg ②", "locked gate behaviour: a repo without CI counts as green"),
