@@ -337,6 +337,18 @@ function style() {
     .siwb .chat-side {
       display: flex; flex-direction: column; gap: 6px; justify-content: flex-end;
     }
+    .siwb .ghnote {
+      border: 1px dashed rgba(34,211,238,.25); border-radius: 10px;
+      padding: 10px 12px; margin: 10px 0 2px; font-size: 12px;
+      color: #94a3b8; display: flex; flex-direction: column; gap: 5px;
+      line-height: 1.5;
+    }
+    .siwb .ghnote code {
+      background: rgba(5,7,18,.72); border: 1px solid rgba(34,211,238,.2);
+      border-radius: 6px; padding: 1px 6px; color: #e0f2fe;
+      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+      font-size: 11px; word-break: break-all;
+    }
     @media (prefers-reduced-motion: reduce) {
       .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
       .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text] { transition: none !important; }
@@ -1159,6 +1171,22 @@ function settingsTab() {
   const raw = h("textarea", { rows: "12", "aria-label": "settings raw JSON" });
   raw.addEventListener("input", () => { rawDirty = true; syncNote(); });
 
+  // OAuth App registration reminder — the callback URL tracks oauth.port live.
+  const ghNote = h("div", { class: "ghnote" });
+  const refreshGhNote = () => {
+    const p = Number(in0["oauth.port"] && in0["oauth.port"].value) || 8742;
+    ghNote.replaceChildren(
+      h("div", {}, "OAuth App reminder — github.com → Settings → Developer settings → OAuth Apps:"),
+      h("div", {}, "· Homepage URL: ", h("code", {}, "anything (e.g. http://127.0.0.1:8731)"),
+        " — cosmetic, the flow never reads it"),
+      h("div", {}, "· Authorization callback URL: ",
+        h("code", {}, "http://127.0.0.1:" + p + "/oauth/callback"),
+        " — must match exactly"),
+      h("div", { class: "hint" },
+        "· scope: repo — then paste the Client ID above. Change the port under "
+        + "Gateway / OAuth and update the callback URL on GitHub to match."),
+    );
+  };
   const gh = h("div", { class: "card" },
     h("h3", {}, "GitHub"),
     field("Client ID", "github.client_id", input("text", "BYO — register a GitHub OAuth App"),
@@ -1168,6 +1196,7 @@ function settingsTab() {
     num("github.poll_minutes", "Poll interval (min)"),
     check("github.mock", "Mock mode", "offline: issues/PRs/CI served from <data-dir>/mock-github.json"),
     check("github.no_ci_pass", "no-CI repos pass leg ②", "locked gate behaviour: a repo without CI counts as green"),
+    ghNote,
   );
   const ld = h("div", { class: "card" },
     h("h3", {}, "Ledger"),
@@ -1239,6 +1268,11 @@ function settingsTab() {
 
   const box = h("div", { class: "cards" }, gh, ld, h("div", { class: "card" }, wf, gw, adv));
 
+  // keep the reminder in step with the port field and with loaded settings
+  in0["oauth.port"].addEventListener("input", refreshGhNote);
+  in0["oauth.port"].addEventListener("change", refreshGhNote);
+  refreshGhNote();
+
   const loadNote = h("p", { class: "muted" }, loading("settings"));
   api("/settings").then((s) => {
     loadNote.replaceChildren();
@@ -1249,6 +1283,7 @@ function settingsTab() {
     }
     raw.value = JSON.stringify(s, null, 2);
     rawDirty = false;
+    refreshGhNote();
     loadModels(((s.workflow || {}).model) || "");
   }).catch((e) => loadNote.replaceChildren(errBox(e.message)));
 
