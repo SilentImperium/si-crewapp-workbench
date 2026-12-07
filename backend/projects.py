@@ -111,6 +111,7 @@ def create_project(store, spec):
                      "baseline": spec.get("baseline") or "main"},
             "radar": {"crew": spec.get("crew", ""),
                       "registered": bool(spec.get("radar", True))},
+            "pinned": bool(spec.get("pinned", False)),
             "ledger": {"attached": False},
             "loadout": {"ref": spec.get("loadout", "core"), "profile": "default"},
             "steps": [{"id": sid, "name": nm, "enabled": True,
@@ -132,7 +133,7 @@ def update_project(store, pid, patch):
     fixable in place; it never has to be deleted and recreated."""
     if not isinstance(patch, dict) or not patch:
         raise ValueError("patch must be a non-empty object")
-    allowed = {"path", "owner", "repo", "baseline", "crew"}
+    allowed = {"path", "owner", "repo", "baseline", "crew", "pinned"}
     bad = sorted(k for k in patch if k not in allowed)
     if bad:
         raise ValueError("unknown field(s): %s (allowed: %s)"
@@ -152,6 +153,8 @@ def update_project(store, pid, patch):
             proj["repo"]["baseline"] = patch["baseline"] or "main"
         if "crew" in patch:
             proj["radar"]["crew"] = patch["crew"]
+        if "pinned" in patch:
+            proj["pinned"] = bool(patch["pinned"])
         proj["updated"] = _now()
         return proj
 

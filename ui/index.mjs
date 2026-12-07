@@ -6,7 +6,16 @@
 // (/apps/si-crewapp-workbench/api/*) — no CORS, no direct ports (PLAN §9).
 // For local dev (dev.html), set window.SI_WORKBENCH_API before load.
 const API = window.SI_WORKBENCH_API || "/apps/si-crewapp-workbench/api";
-const state = { tab: "projects", project: null, subtab: "overview" };
+let savedProjMode = "grid";
+try { savedProjMode = localStorage.getItem("siwb-proj-mode") === "table" ? "table" : "grid"; } catch {}
+const state = {
+  tab: "projects", project: null, subtab: "overview",
+  projForm: null,            // null | "new" | "import" — form sub-view
+  projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
+  projFilter: "all", projSort: "updated", projQuery: "",
+};
+let projCache = null;        // last /projects fetch — client-side filter/sort
+let projListEl = null;       // the projects-tab list container
 
 let root = null;
 
@@ -347,6 +356,8 @@ function style() {
       .siwb .topbar { flex-wrap: wrap; }
       .siwb .cards .card { flex: 1 1 100%; }
       .siwb .subbar .pid { margin-left: 0; width: 100%; }
+      .siwb .projactions { margin-left: 0; width: 100%; }
+      .siwb input.projsearch { flex: 1 1 120px; width: auto; }
     }
     .siwb .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 10px; font-size: 13px; animation: siwb-fade-up .3s ease both; }
     .siwb .banner.error { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.45); color: #fca5a5; box-shadow: 0 0 14px rgba(248,113,113,.18); }
@@ -411,9 +422,101 @@ function style() {
       font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
       font-size: 11px; word-break: break-all;
     }
+    /* --- projects tab: toolbar, card grid, sections ------------------- */
+    .siwb .projbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      margin: 2px 0 12px;
+    }
+    .siwb .projtitle {
+      margin: 0; font-size: 17px; font-weight: 800; color: #a5f3fc;
+      letter-spacing: .02em; text-shadow: 0 0 10px rgba(34,211,238,.55);
+    }
+    .siwb .projcount { color: #64748b; font-size: 12px; }
+    .siwb .projactions {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      margin-left: auto;
+    }
+    .siwb input.projsearch { width: 170px; margin: 0; padding: 6px 10px; font-size: 12px; }
+    .siwb .projfilters { display: inline-flex; gap: 4px; }
+    .siwb .fchip {
+      background: none; border: 1px solid rgba(34,211,238,.25);
+      color: #94a3b8; box-shadow: none; font-weight: 600; font-size: 11px;
+      padding: 4px 10px; border-radius: 999px;
+    }
+    .siwb .fchip:hover { color: #e2e8f0; border-color: rgba(34,211,238,.55); box-shadow: none; transform: none; filter: none; }
+    .siwb .fchip.on {
+      color: #a5f3fc; background: rgba(34,211,238,.12);
+      border-color: rgba(34,211,238,.5); box-shadow: 0 0 10px rgba(34,211,238,.2);
+    }
+    .siwb select.projsort { width: auto; margin: 0; padding: 5px 8px; font-size: 12px; }
+    .siwb .projgrid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 12px; margin: 8px 0 14px;
+    }
+    .siwb .projcard {
+      background: rgba(5,7,18,.72); border: 1px solid rgba(34,211,238,.22);
+      border-radius: 14px; padding: 14px; cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: border-color .25s ease, box-shadow .25s ease, transform .15s ease;
+    }
+    .siwb .projcard:hover {
+      border-color: rgba(34,211,238,.55);
+      box-shadow: 0 0 22px rgba(34,211,238,.18), inset 0 0 14px rgba(34,211,238,.05);
+      transform: translateY(-2px);
+    }
+    .siwb .projcard:focus-visible { outline: 2px solid rgba(34,211,238,.8); outline-offset: 2px; }
+    .siwb .projcard.pinned { border-color: rgba(251,191,36,.4); }
+    .siwb .projcard.pinned:hover { border-color: rgba(251,191,36,.7); box-shadow: 0 0 22px rgba(251,191,36,.15), inset 0 0 14px rgba(251,191,36,.05); }
+    .siwb .projcardtop { display: flex; align-items: center; gap: 8px; }
+    .siwb .projname { font-weight: 700; font-size: 15px; color: #e0f2fe; }
+    .siwb .projrepo {
+      font-size: 12px; margin-top: 3px; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap;
+      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+    }
+    .siwb .projupd { font-size: 11px; margin-top: 8px; }
+    .siwb button.pinbtn {
+      background: none; border: none; box-shadow: none; color: #475569;
+      font-size: 15px; padding: 0 2px; line-height: 1.2; cursor: pointer;
+      flex: 0 0 auto;
+    }
+    .siwb button.pinbtn:hover { color: #fbbf24; transform: none; filter: none; box-shadow: none; }
+    .siwb button.pinbtn.on { color: #fbbf24; text-shadow: 0 0 8px rgba(251,191,36,.55); }
+    .siwb .pstrip { margin-top: 10px; }
+    .siwb .pbarrow { display: flex; align-items: center; gap: 8px; }
+    .siwb .pcount {
+      font-size: 11px; font-weight: 700; color: #67e8f9; white-space: nowrap;
+      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+    }
+    .siwb .pbar {
+      flex: 1 1 auto; display: block; height: 6px; border-radius: 999px;
+      background: rgba(148,163,184,.15); overflow: hidden;
+    }
+    .siwb .pfill {
+      display: block; height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, #22d3ee, #4ade80);
+      transition: width .3s ease;
+    }
+    .siwb .pdots { display: flex; gap: 5px; margin-top: 7px; }
+    .siwb .pdot { width: 8px; height: 8px; border-radius: 50%; background: rgba(148,163,184,.25); }
+    .siwb .pdot.done { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,.6); }
+    .siwb .pdot.failed { background: #f87171; box-shadow: 0 0 6px rgba(248,113,113,.6); }
+    .siwb .psect {
+      display: flex; align-items: center; gap: 8px; margin: 14px 0 0;
+      font-size: 11px; font-weight: 700; letter-spacing: .14em;
+      text-transform: uppercase; color: #67e8f9;
+    }
+    .siwb .psect.warn { color: #fbbf24; }
+    .siwb .tblsetup { display: inline-flex; align-items: center; gap: 7px; }
+    .siwb .tblsetup .pbar { flex: 0 0 46px; width: 46px; }
+    .siwb td.pincol { width: 1%; padding-right: 0; }
+    .siwb .hero { padding: 26px; }
+    .siwb .hero h3 { font-size: 13px; }
+    .siwb .hero p { max-width: 62ch; font-size: 13px; }
+    .siwb .formcard { max-width: 780px; }
     @media (prefers-reduced-motion: reduce) {
       .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
-      .siwb .card, .siwb .tab, .siwb button, .siwb input[type=text] { transition: none !important; }
+      .siwb .card, .siwb .projcard, .siwb .tab, .siwb button, .siwb input[type=text], .siwb .pfill { transition: none !important; }
     }
   `;
   document.head.append(s);
@@ -436,7 +539,7 @@ function topbar() {
         class: "tab" + (!state.project && state.tab === t ? " on" : ""),
         type: "button",
         "aria-pressed": String(!state.project && state.tab === t),
-        onclick: () => { state.tab = t; state.project = null; render(); },
+        onclick: () => { state.tab = t; state.project = null; state.projForm = null; render(); },
       }, t)))
   );
 }
@@ -455,16 +558,264 @@ function field(name, label, required = false) {
 }
 
 function projectsTab() {
+  if (state.projForm) return projectFormView();
+
+  const count = h("span", { class: "projcount" }, "");
   const list = h("div", {}, loading("projects"));
+  projListEl = list;
+  projCache = null;
   api("/projects")
-    .then((ps) => list.replaceChildren(ps.length ? table(ps)
-      : emptyBox("no projects yet — create or import one above.")))
+    .then((ps) => {
+      projCache = ps;
+      count.textContent = ps.length
+        ? ps.length + (ps.length === 1 ? " project" : " projects") : "";
+      list.replaceChildren(projectList(ps));
+    })
     .catch((e) => list.replaceChildren(
       errBox("no backend reachable (" + e.message + ") — start the backend " +
         "(`python backend/main.py --dev`), or in the host check the gateway.")));
 
-  const newForm = h("form", {
-    class: "card",
+  const search = h("input", {
+    type: "text", class: "projsearch", placeholder: "search…",
+    value: state.projQuery, "aria-label": "search projects",
+    oninput: (e) => { state.projQuery = e.target.value; refreshProjList(); },
+  });
+  const filters = h("span", {
+    class: "projfilters", role: "group", "aria-label": "filter projects",
+  }, [["all", "all"], ["setup", "needs setup"], ["done", "complete"],
+      ["radar-off", "radar off"]].map(([val, label]) =>
+    h("button", {
+      class: "fchip" + (state.projFilter === val ? " on" : ""),
+      type: "button", "aria-pressed": String(state.projFilter === val),
+      onclick: () => { state.projFilter = val; refreshProjList(); },
+    }, label)));
+  const sort = h("select", {
+    class: "projsort", "aria-label": "sort projects",
+    onchange: (e) => { state.projSort = e.target.value; refreshProjList(); },
+  },
+    h("option", { value: "updated" }, "recently updated"),
+    h("option", { value: "name" }, "name a→z"),
+    h("option", { value: "progress" }, "setup progress"));
+  sort.value = state.projSort;
+  const mode = h("button", {
+    class: "ghost", type: "button",
+    title: state.projMode === "grid" ? "show the dense table"
+         : "show the card grid",
+    onclick: () => {
+      state.projMode = state.projMode === "grid" ? "table" : "grid";
+      try { localStorage.setItem("siwb-proj-mode", state.projMode); } catch {}
+      render();
+    },
+  }, state.projMode === "grid" ? "☰ table" : "▦ grid");
+
+  return h("div", {},
+    h("div", { class: "projbar" },
+      h("h2", { class: "projtitle" }, "Projects"), count,
+      h("div", { class: "projactions" }, search, filters, sort, mode,
+        h("button", { type: "button",
+          onclick: () => { state.projForm = "new"; render(); } },
+          "+ New project"),
+        h("button", { class: "ghost", type: "button",
+          onclick: () => { state.projForm = "import"; render(); } },
+          "Import existing"))),
+    list);
+}
+
+/** Re-render just the list — search/filter/sort are client-side. */
+function refreshProjList() {
+  if (projCache && projListEl) projListEl.replaceChildren(projectList(projCache));
+}
+
+function doneSteps(p) {
+  return p.steps.filter((s) => s.status === "done").length;
+}
+
+function projectList(ps) {
+  if (!ps.length) return projectsEmpty();
+  const q = state.projQuery.trim().toLowerCase();
+  const items = ps.filter((p) => {
+    if (q) {
+      const hay = [p.name, p.id, p.path,
+        [p.repo.owner, p.repo.repo].filter(Boolean).join("/")].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    const done = doneSteps(p);
+    if (state.projFilter === "setup" && done === p.steps.length) return false;
+    if (state.projFilter === "done" && done !== p.steps.length) return false;
+    if (state.projFilter === "radar-off" && p.radar.registered) return false;
+    return true;
+  }).sort(sortProjects);
+  return state.projMode === "table" ? projectTable(items) : projectGrid(items);
+}
+
+/** Pinned first, then the chosen sort key. */
+function sortProjects(a, b) {
+  const pin = (p) => (p.pinned ? 0 : 1);
+  let cmp;
+  if (state.projSort === "name") cmp = (x, y) => x.name.localeCompare(y.name);
+  else if (state.projSort === "progress")
+    cmp = (x, y) => doneSteps(x) - doneSteps(y) || x.name.localeCompare(y.name);
+  else cmp = (x, y) =>
+    String(y.updated || y.created || "")
+      .localeCompare(String(x.updated || x.created || "")) ||
+    x.name.localeCompare(y.name);
+  return pin(a) - pin(b) || cmp(a, b);
+}
+
+/**
+ * Card grid, auto-sectioned when no filter is active: pinned, then
+ * projects whose setup is incomplete, then the rest.
+ */
+function projectGrid(items) {
+  const grid = (arr) => h("div", { class: "projgrid" }, arr.map(projectCard));
+  if (state.projFilter !== "all") return grid(items);
+  const out = h("div", {});
+  const pinned = items.filter((p) => p.pinned);
+  const attention = items.filter((p) => !p.pinned && doneSteps(p) < p.steps.length);
+  const rest = items.filter((p) => !p.pinned && doneSteps(p) === p.steps.length);
+  if (pinned.length)
+    out.append(h("div", { class: "psect" }, "📌 pinned"), grid(pinned));
+  if (attention.length)
+    out.append(h("div", { class: "psect warn" }, "⚠ needs attention"), grid(attention));
+  if (rest.length) {
+    if (pinned.length || attention.length)
+      out.append(h("div", { class: "psect" }, "✓ setup complete"));
+    out.append(grid(rest));
+  }
+  return out;
+}
+
+function projectCard(p) {
+  const done = doneSteps(p);
+  const total = p.steps.length;
+  const repo = [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "no repo";
+  return h("div", {
+    class: "projcard" + (p.pinned ? " pinned" : ""),
+    tabindex: "0", role: "button", "aria-label": "open project " + p.name,
+    onclick: () => openProject(p.id),
+    onkeydown: (e) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); }
+    },
+  },
+    h("div", { class: "projcardtop" }, pinButton(p),
+      h("span", { class: "projname" }, p.name)),
+    h("div", { class: "projrepo muted" }, repo),
+    h("div", { class: "btnrow", style: "margin:6px 0 0" },
+      h("span", { class: "chip dim" }, p.type),
+      h("span", { class: "chip " + (p.radar.registered ? "green" : "dim") },
+        p.radar.registered ? "radar on" : "radar off")),
+    h("div", { class: "pstrip" },
+      h("div", { class: "pbarrow" },
+        h("span", { class: "pcount" }, done + "/" + total),
+        progressBar(done, total)),
+      h("div", { class: "pdots" }, p.steps.map((s) =>
+        h("span", {
+          class: "pdot " + (s.status === "done" ? "done"
+                   : s.status === "failed" ? "failed" : "todo"),
+          title: s.name + " — " + s.status,
+        })))),
+    h("div", { class: "projupd muted" }, "updated " + shortTs(p.updated || p.created)));
+}
+
+function pinButton(p) {
+  const btn = h("button", {
+    class: "pinbtn" + (p.pinned ? " on" : ""), type: "button",
+    "aria-pressed": String(!!p.pinned),
+    title: p.pinned ? "unpin — drop to normal position" : "pin to top",
+    "aria-label": (p.pinned ? "unpin " : "pin ") + p.name,
+    onclick: async (e) => {
+      e.stopPropagation();
+      btn.disabled = true;
+      try {
+        await api("/projects/" + p.id + "/update",
+          { method: "POST", body: { pinned: !p.pinned } });
+        render();
+      } catch (err) { banner(err.message); btn.disabled = false; }
+    },
+  }, p.pinned ? "★" : "☆");
+  return btn;
+}
+
+function progressBar(done, total) {
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  return h("span", {
+    class: "pbar", role: "progressbar",
+    "aria-valuenow": String(done), "aria-valuemin": "0",
+    "aria-valuemax": String(total),
+    "aria-label": done + " of " + total + " setup steps done",
+  }, h("span", { class: "pfill", style: "width:" + pct + "%" }));
+}
+
+/** Dense table mode: star column + mini progress bar per row. */
+function projectTable(ps) {
+  const row = (p) => {
+    const done = doneSteps(p);
+    return h("tr", {
+      class: "click",
+      tabindex: "0",
+      onclick: () => openProject(p.id),
+      onkeydown: (e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); }
+      },
+    },
+      h("td", { class: "pincol" }, pinButton(p)),
+      h("td", {}, p.name),
+      h("td", { class: "muted" }, p.type),
+      h("td", {}, [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—"),
+      h("td", {}, h("span", { class: "chip " + (p.radar.registered ? "green" : "dim") },
+        p.radar.registered ? "radar on" : "radar off")),
+      h("td", {}, h("span", { class: "tblsetup" },
+        h("span", { class: "chip " + (done === p.steps.length ? "green"
+                   : done ? "amber" : "dim") },
+          done + "/" + p.steps.length),
+        progressBar(done, p.steps.length))),
+      h("td", { class: "muted" }, shortTs(p.updated || p.created)));
+  };
+  return h("div", { class: "card tblwrap" },
+    h("table", {},
+      h("tr", {},
+        h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "name"),
+        h("th", { scope: "col" }, "type"), h("th", { scope: "col" }, "repo"),
+        h("th", { scope: "col" }, "radar"), h("th", { scope: "col" }, "setup"),
+        h("th", { scope: "col" }, "updated")),
+      ps.map(row)));
+}
+
+function projectsEmpty() {
+  return h("div", { class: "card hero" },
+    h("h3", {}, "No projects yet"),
+    h("p", { class: "muted" },
+      "Register a project to put it under workbench management, or import " +
+      "an existing local folder — git, radar, ledger and harness state are " +
+      "detected automatically."),
+    h("div", { class: "btnrow" },
+      h("button", { type: "button",
+        onclick: () => { state.projForm = "new"; render(); } },
+        "+ New project"),
+      h("button", { class: "ghost", type: "button",
+        onclick: () => { state.projForm = "import"; render(); } },
+        "Import existing")));
+}
+
+/** 1c: the create/import forms live in their own sub-view behind the
+ *  toolbar buttons, with a back row — the list never gets squeezed. */
+function projectFormView() {
+  const isNew = state.projForm === "new";
+  return h("div", {},
+    h("div", { class: "subbar" },
+      h("button", {
+        class: "tab", type: "button",
+        onclick: () => { state.projForm = null; render(); },
+      }, "← projects"),
+      h("span", { class: "pid" }, isNew ? "new project" : "import existing")),
+    isNew ? newProjectForm() : importForm());
+}
+
+function newProjectForm() {
+  const form = h("form", {
+    class: "card formcard",
     onsubmit: async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -494,7 +845,7 @@ function projectsTab() {
 
   // prefill the owner field with the settings default owner (editable —
   // the backend falls back to it on create anyway; this is just UX)
-  const ownerInput = newForm.querySelector('input[name="owner"]');
+  const ownerInput = form.querySelector('input[name="owner"]');
   api("/settings").then((s) => {
     const dflt = (((s.github || {}).default_owner) || "").trim();
     if (dflt && ownerInput && !ownerInput.value) {
@@ -502,9 +853,12 @@ function projectsTab() {
       ownerInput.placeholder = "default owner: " + dflt;
     }
   }).catch(() => {});
+  return form;
+}
 
-  const importForm = h("form", {
-    class: "card",
+function importForm() {
+  return h("form", {
+    class: "card formcard",
     onsubmit: async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -525,42 +879,12 @@ function projectsTab() {
       "Detects git/remote/radar/ledger/harness state, creates the project, " +
       "plans only the missing steps."),
     h("button", {}, "Detect + import"));
-
-  return h("div", {}, h("div", { class: "cards" }, newForm, importForm), list);
-}
-
-function table(ps) {
-  const stepChip = (p) => {
-    const done = p.steps.filter((s) => s.status === "done").length;
-    const cls = done === p.steps.length ? "green" : (done ? "amber" : "dim");
-    return h("span", { class: "chip " + cls },
-      done + "/" + p.steps.length + " steps");
-  };
-  const row = (p) => h("tr", {
-    class: "click",
-    tabindex: "0",
-    onclick: () => openProject(p.id),
-    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); } },
-  },
-    h("td", {}, p.name),
-    h("td", {}, p.type),
-    h("td", {}, [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—"),
-    h("td", {}, h("span", { class: "chip " + (p.radar.registered ? "green" : "dim") },
-      p.radar.registered ? "radar on" : "radar off")),
-    h("td", {}, stepChip(p)),
-    h("td", { class: "muted" }, shortTs(p.updated || p.created)));
-  return h("div", { class: "card tblwrap" },
-    h("table", {},
-      h("tr", {},
-        h("th", { scope: "col" }, "name"), h("th", { scope: "col" }, "type"),
-        h("th", { scope: "col" }, "repo"), h("th", { scope: "col" }, "radar"),
-        h("th", { scope: "col" }, "setup"), h("th", { scope: "col" }, "updated")),
-      ps.map(row)));
 }
 
 function openProject(id) {
   state.project = id;
   state.subtab = "overview";
+  state.projForm = null;
   render();
 }
 
