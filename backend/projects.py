@@ -1,0 +1,212 @@
+"""Project registry, import detection, and the setup pipeline (WS1 1a).
+
+Read-only detection of where a folder stands (PLAN §3 "Import existing"),
+plus the v1 ``code-repo`` setup pipeline. Stdlib only.
+"""
+import json
+import os
+import re
+import time
+
+CODE_REPO_STEPS = [
+    ("git-baseline", "git clone with a GitHub origin remote"),
+    ("radar-onboard", "register with crew + Issue Radar"),
+    ("ledger-init", "attach to the factory ledger"),
+    ("provisioning", "provisioning approach (config-emit lands in WS2)"),
+]
+
+HARNESS_MARKERS = {
+    "kiro": (".kiro",),
+    "claude-code": (".claude", "CLAUDE.md"),
+    "opencode": (".opencode", "opencode.json"),
+    "codex": (".codex",),
+    "roo": (".roo", "roo.json"),
+    "universal": ("AGENTS.md",),
+}
+
+MARKER_FILE = ".si-workbench.json"
+
+
+def _now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _github_slug(url):
+    if not url:
+        return None
+    m = re.search(r"(?:github\.com[:/])([^/]+/[^/.]+?)(?:\.git)?$", url)
+    return m.group(1) if m else None
+
+
+def detect(path):
+    """Read-only: where does this folder stand? (PLAN §3 Import)"""
+    r = {"path": os.path.abspath(path), "is_git": False, "remotes": {},
+         "github_remote": None, "baseline": None, "marker": False,
+         "harnesses": {}}
+    if not os.path.isdir(path):
+        r["error"] = "not a directory: %s" % path
+        return r
+    if os.path.exists(os.path.join(path, ".git")):
+        r["is_git"] = True
+        head = os.path.join(path, ".git", "HEAD")
+        if os.path.exists(head):
+            line = open(head, encoding="utf-8").read().strip()
+            m = re.match(r"ref: refs/heads/(\S+)", line)
+            if m:
+                r["baseline"] = m.group(1)
+        cfg = os.path.join(path, ".git", "config")
+        if os.path.exists(cfg):
+            remote = None
+            for raw in open(cfg, encoding="utf-8", errors="ignore"):
+                line = raw.strip()
+                # git config style: [remote "origin"], [branch "main"] …
+                m = re.match(r'\[(\w+)(?:\s+"([^"]*)")?\]\s*$', line)
+                if m:
+                    section, sub = m.group(1), m.group(2)
+                    remote = sub if section == "remote" else None
+                    continue
+                m = re.match(r"url\s*=\s*(\S+)", line)
+                if m and remote:
+                    r["remotes"][remote] = m.group(1)
+            r["github_remote"] = _github_slug(r["remotes"].get("origin"))
+    r["marker"] = os.path.exists(os.path.join(path, MARKER_FILE))
+    for name, marks in HARNESS_MARKERS.items():
+        r["harnesses"][name] = any(
+            os.path.exists(os.path.join(path, m)) for m in marks)
+    return r
+
+
+def create_project(store, spec):
+    name = (spec.get("name") or "").strip()
+    if not name:
+        raise ValueError("name required")
+    pid = re.sub(r"[^a-z0-9-]+", "-", name.lower()).strip("-")
+
+    def mut(doc):
+        if pid in doc["projects"]:
+            raise KeyError(pid)
+        doc["projects"][pid] = {
+            "id": pid,
+            "name": name,
+            "type": spec.get("type", "code-repo"),
+            "path": spec.get("path", ""),
+            "repo": {"owner": spec.get("owner", ""),
+                     "repo": spec.get("repo", ""),
+                     "baseline": spec.get("baseline") or "main"},
+            "radar": {"crew": spec.get("crew", ""),
+                      "registered": bool(spec.get("radar", True))},
+            "ledger": {"attached": False},
+            "loadout": {"ref": spec.get("loadout", "core"), "profile": "default"},
+            "steps": [{"id": sid, "name": nm, "enabled": True,
+                       "status": "needs-run", "last_run": None, "note": None}
+                      for sid, nm in CODE_REPO_STEPS],
+            "created": _now(),
+            "updated": _now(),
+        }
+        return doc["projects"][pid]
+
+    try:
+        return store.save(mut)
+    except KeyError:
+        raise ValueError("project '%s' already exists" % pid)
+
+
+def import_project(store, path):
+    report = detect(path)
+    if report.get("error"):
+        raise ValueError(report["error"])
+    slug = report["github_remote"] or ""
+    owner, _, repo = slug.partition("/")
+    name = os.path.basename(os.path.normpath(path)) or "project"
+    project = create_project(store, {
+        "name": name,
+        "path": report["path"],
+        "owner": owner,
+        "repo": repo,
+        "baseline": report["baseline"] or "main",
+        "radar": True,
+    })
+    report["steps"] = _plan_steps(report)
+    report["project"] = project["id"]
+    return report
+
+
+def _plan_steps(report):
+    out = []
+    for sid, nm in CODE_REPO_STEPS:
+        if sid == "git-baseline":
+            st = "done" if report["github_remote"] else "failed"
+        elif sid == "radar-onboard":
+            st = "done" if report["marker"] else "needs-run"
+        else:
+            st = "needs-run"
+        out.append({"id": sid, "name": nm, "status": st})
+    return out
+
+
+def project_state(project):
+    chips = {
+        "repo": "green" if project["repo"].get("owner") else "red",
+        "radar": "green" if project["radar"].get("registered") else "amber",
+        "ledger": "green" if project["ledger"].get("attached") else "red",
+    }
+    if project.get("path"):
+        det = detect(project["path"])
+        chips["harnesses"] = "green" if any(det["harnesses"].values()) else "amber"
+    else:
+        chips["harnesses"] = "amber"
+    return {"id": project["id"], "chips": chips,
+            "steps": {s["id"]: s["status"] for s in project["steps"]},
+            "frontier": None,   # filled by the ledger (WS1 1b)
+            "updated": project.get("updated")}
+
+
+def run_step(store, pid, step_id=None):
+    """Run one (or all) enabled setup steps; idempotent, updates status."""
+
+    def mut(doc):
+        proj = doc["projects"].get(pid)
+        if not proj:
+            raise ValueError("no such project: %s" % pid)
+        results = []
+        for s in proj["steps"]:
+            if step_id and s["id"] != step_id:
+                continue
+            if not s["enabled"]:
+                s["status"] = "disabled"
+                results.append(s)
+                continue
+            s["last_run"] = _now()
+            if s["id"] == "git-baseline":
+                det = (detect(proj["path"]) if proj.get("path")
+                       else {"github_remote": None})
+                s["status"] = "done" if det.get("github_remote") else "failed"
+                if not proj["repo"].get("owner") and det.get("github_remote"):
+                    o, _, r = det["github_remote"].partition("/")
+                    proj["repo"]["owner"] = o
+                    proj["repo"]["repo"] = r
+                    proj["repo"]["baseline"] = (
+                        det.get("baseline") or proj["repo"].get("baseline"))
+            elif s["id"] == "radar-onboard":
+                if proj.get("path"):
+                    mpath = os.path.join(proj["path"], MARKER_FILE)
+                    with open(mpath, "w", encoding="utf-8") as f:
+                        json.dump({"radar": proj["radar"],
+                                   "crew": proj["radar"].get("crew"),
+                                   "ts": _now()}, f, indent=2)
+                proj["radar"]["registered"] = True
+                s["status"] = "done"
+            elif s["id"] == "ledger-init":
+                proj["ledger"]["attached"] = True
+                doc["beads"].setdefault(pid, [])   # factory ledger namespace
+                s["status"] = "done"
+            elif s["id"] == "provisioning":
+                s["status"] = "needs-run"
+                s["note"] = "config-emit lands in WS2"
+            else:
+                s["status"] = "failed"
+            proj["updated"] = _now()
+            results.append(s)
+        return results
+
+    return store.save(mut)

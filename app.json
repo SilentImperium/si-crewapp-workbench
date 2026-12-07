@@ -1,0 +1,15 @@
+{
+  "id": "si-workbench",
+  "name": "SI Workbench",
+  "version": "0.1.0",
+  "menu": { "icon": "grid", "label": "Workbench" },
+  "ui": { "entry": "ui/index.mjs" },
+  "backend": {
+    "entry": "backend/main.py",
+    "interpreter": "python3",
+    "mode": "gateway",
+    "hmac": true,
+    "env": { "SI_WORKBENCH_DATA": "<app-data-dir>/si-workbench" }
+  },
+  "proxy": { "prefix": "/apps/si-workbench/api", "target": "backend" }
+}

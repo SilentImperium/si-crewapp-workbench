@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SI Workbench (dev)</title>
+<style>body { background: #111; margin: 0; }</style>
+<div id="app"></div>
+<script>
+  // Point at the local dev server (python backend/main.py --dev).
+  window.SI_WORKBENCH_API = "http://127.0.0.1:8731";
+</script>
+<script type="module" src="./ui/index.mjs"></script>

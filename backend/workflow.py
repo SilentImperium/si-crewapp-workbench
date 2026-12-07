@@ -1,0 +1,223 @@
+"""Workflow engine (WS4): durable DAG execution on the proven spine.
+
+Run state lives in the ledger store, so a fresh session can resume any run.
+Node execution is idempotent: each node records a deterministic input hash,
+so a re-entrant run re-runs only incomplete nodes and never re-fires an
+already-succeeded one (PLAN §7). LLM nodes consume the local inference
+endpoint (127.0.0.1:1234) — consumed, never managed (PLAN §9).
+"""
+import hashlib
+import json
+import time
+import urllib.request
+
+NODE_TYPES = ("trigger", "llm", "http", "code", "logic", "human-approve")
+INFER = "http://127.0.0.1:1234"
+
+
+def _now():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def save_graph(store, project, graph):
+    def mut(doc):
+        if project not in doc["projects"]:
+            raise ValueError("no such project: %s" % project)
+        for n in graph.get("nodes", []):
+            if n.get("type") not in NODE_TYPES:
+                raise ValueError("unknown node type: %s" % n.get("type"))
+        doc["projects"][project]["workflow"] = graph
+        return graph
+    return store.save(mut)
+
+
+def get_graph(store, project):
+    return store.load()["projects"].get(project, {}).get("workflow")
+
+
+def start_run(store, project):
+    graph = get_graph(store, project)
+    if not graph or not graph.get("nodes"):
+        raise ValueError("project has no workflow graph")
+    run_id = "run_%s" % hashlib.sha1(
+        ("%s|%s" % (project, time.time())).encode()).hexdigest()[:12]
+
+    def mut(doc):
+        states = {}
+        for n in graph["nodes"]:
+            states[n["id"]] = {"status": "pending", "input_hash": None,
+                               "output": None, "error": None}
+        doc["workflow_runs"][run_id] = {
+            "id": run_id, "project": project, "status": "running",
+            "created": _now(), "nodes": states,
+        }
+        return doc["workflow_runs"][run_id]
+
+    doc = store.save(mut)
+    return step_run(store, project, run_id)
+
+
+def _upstream(graph, node):
+    """All transitive predecessors, topological order (full DAG, not just chains)."""
+    nodes = {n["id"]: n for n in graph["nodes"]}
+    preds = {}
+    for e in graph.get("edges", []):
+        preds.setdefault(e["to"], []).append(e["from"])
+    seen, stack, out = set(), [node["id"]], []
+    while stack:
+        cur = stack.pop()
+        for p in preds.get(cur, []):
+            if p not in seen:
+                seen.add(p)
+                out.append(nodes.get(p))
+                stack.append(p)
+    # deterministic order for the input hash
+    return sorted((n for n in out if n), key=lambda n: n["id"])
+
+
+def _input_hash(node, upstream_outputs):
+    seed = json.dumps([node.get("data") or {}] + upstream_outputs,
+                      sort_keys=True).encode()
+    return hashlib.sha256(seed).hexdigest()[:16]
+
+
+def _exec_node(node, up_out, doc):
+    t = node["type"]
+    data = node.get("data") or {}
+    if t == "trigger":
+        return {"triggered": True}
+    if t == "llm":
+        model = (doc.get("settings", {}).get("workflow", {})
+                 .get("model", "qwen3.8-27b"))
+        prompt = data.get("prompt", "")
+        for o in up_out:
+            prompt += "\n\n" + json.dumps(o)
+        req = urllib.request.Request(
+            INFER + "/v1/chat/completions",
+            data=json.dumps({
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+            }).encode(),
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            res = json.loads(r.read())
+        return res["choices"][0]["message"]["content"]
+    if t == "http":
+        req = urllib.request.Request(
+            data.get("url", ""),
+            data=json.dumps(data.get("body") or {}).encode()
+            if data.get("method") in ("POST", "PUT") else None,
+            headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read() or b"{}")
+    if t == "code":
+        # v1: the snippet is the user's own, run with a timeout (their box).
+        # sys.executable: the backend's own interpreter (no PATH guessing).
+        import subprocess
+        import sys as _sys
+        p = subprocess.run([_sys.executable, "-c", data.get("script", "pass")],
+                           capture_output=True, text=True, timeout=120)
+        if p.returncode != 0:
+            raise RuntimeError(p.stderr.strip()[:500])
+        return p.stdout
+    if t == "logic":
+        # data: {field, equals} — pass upstream JSON, compare a field.
+        # Upstream may be a JSON string (e.g. a code node's stdout).
+        src = up_out[0] if up_out else {}
+        if isinstance(src, str):
+            try:
+                src = json.loads(src)
+            except ValueError:
+                pass
+        v = src
+        for part in (data.get("field") or "").split("."):
+            v = (v or {}).get(part) if isinstance(v, dict) else None
+        return {"value": v, "pass": v == data.get("equals")}
+    if t == "human-approve":
+        raise _Awaiting("approval required")
+    raise ValueError("unknown node type: %s" % t)
+
+
+class _Awaiting(Exception):
+    pass
+
+
+def step_run(store, project=None, run_id=None):
+    """One execution pass. Resumable: a node's input hash protects
+    against re-firing succeeded work; failed nodes retry on the next call
+    (they are not re-fired within a single pass, so a failing node cannot
+    spin the loop)."""
+    doc = store.load()
+    run = doc["workflow_runs"].get(run_id)
+    if not run:
+        raise ValueError("no such run: %s" % run_id)
+    graph = store.load()["projects"][run["project"]].get("workflow", {})
+    nodes = {n["id"]: n for n in graph.get("nodes", [])}
+
+    def mut(d):
+        r = d["workflow_runs"][run_id]
+        for st in r["nodes"].values():
+            if st["status"] == "failed":
+                st["status"] = "pending"
+                st["error"] = None
+        while True:
+            progress = False
+            for nid, st in list(r["nodes"].items()):
+                if st["status"] != "pending":
+                    continue
+                node = nodes.get(nid)
+                if not node:
+                    continue
+                up = _upstream(graph, node)
+                up_states = [r["nodes"][u["id"]]["output"] for u in up
+                             if r["nodes"].get(u["id"], {}).get("status")
+                             == "done"]
+                if len(up_states) != len(up):
+                    continue
+                ih = _input_hash(node, up_states)
+                st["input_hash"] = ih
+                try:
+                    st["output"] = _exec_node(node, up_states, d)
+                    st["status"] = "done"
+                    st["error"] = None
+                except _Awaiting as a:
+                    st["status"] = "waiting"
+                    st["output"] = str(a)
+                except Exception as e:  # noqa: BLE001 — durable, re-runnable
+                    st["status"] = "failed"
+                    st["error"] = str(e)[:500]
+                progress = True
+            if not progress:
+                break
+        if any(s["status"] == "failed" for s in r["nodes"].values()):
+            r["status"] = "failed"
+        elif all(s["status"] in ("done", "waiting")
+                 for s in r["nodes"].values()):
+            r["status"] = ("waiting-approval"
+                          if any(s["status"] == "waiting"
+                                 for s in r["nodes"].values())
+                          else "done")
+        return r
+
+    return store.save(mut)
+
+
+def approve_run(store, run_id, by):
+    def mut(d):
+        r = d["workflow_runs"].get(run_id)
+        if not r:
+            raise ValueError("no such run: %s" % run_id)
+        for st in r["nodes"].values():
+            if st["status"] == "waiting":
+                st["status"] = "done"
+                st["output"] = "approved by %s" % by
+        r["status"] = "running"
+        return r
+    store.save(mut)
+    return step_run(store, None, run_id)
+
+
+def runs(store, project=None):
+    doc = store.load()
+    return [r for r in doc.get("workflow_runs", {}).values()
+            if project is None or r["project"] == project]

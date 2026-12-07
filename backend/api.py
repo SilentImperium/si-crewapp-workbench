@@ -1,0 +1,390 @@
+"""Route table + handlers for the SI Workbench backend (v0.1, WS1 1a).
+
+Pure functions over the store document; transport adapters (dev HTTP server,
+gateway stdin/stdout) live in main.py. Stdlib only.
+"""
+import base64
+import hashlib
+import json
+import os
+import time
+import urllib.parse
+import urllib.request
+
+import projects
+import ledger
+import bridge
+import library
+import emitters
+import workflow
+from store import Store
+
+_STORE = None
+_DATA_DIR = None
+
+
+def init(data_dir):
+    global _STORE, _DATA_DIR
+    _DATA_DIR = data_dir
+    os.makedirs(data_dir, exist_ok=True)
+    _STORE = Store(os.path.join(data_dir, "store.json"))
+
+    def mut(doc):
+        library.seed(doc)
+    _STORE.save(mut)
+
+
+def dispatch(method, path, body=None):
+    """Return (status, payload). ``path`` may include a query string."""
+    p = (path or "/").split("?")[0]
+    q = (urllib.parse.parse_qs(path.split("?")[1]) if "?" in (path or "") else {})
+    m = method.upper()
+
+    if m == "GET" and p == "/health":
+        return 200, {"ok": True, "version": 1, "ws": "1a"}
+
+    # --- settings ---------------------------------------------------------
+    if p == "/settings" and m == "GET":
+        return 200, _STORE.load()["settings"]
+    if p == "/settings" and m in ("POST", "PUT"):
+        def mut(doc):
+            for k, v in (body or {}).items():
+                if isinstance(v, dict) and \
+                        isinstance(doc["settings"].get(k), dict):
+                    doc["settings"][k].update(v)
+                else:
+                    doc["settings"][k] = v
+        _STORE.save(mut)
+        return 200, _STORE.load()["settings"]
+
+    # --- projects ---------------------------------------------------------
+    if p == "/projects" and m == "GET":
+        return 200, list(_STORE.load()["projects"].values())
+    if p == "/projects" and m == "POST":
+        try:
+            return 201, projects.create_project(_STORE, body or {})
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    if p == "/projects/import" and m == "POST":
+        fpath = (body or {}).get("path", "")
+        if not fpath:
+            return 400, {"error": "path required"}
+        try:
+            return 201, projects.import_project(_STORE, fpath)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    if p.startswith("/projects/") and p.endswith("/state"):
+        pid = p[len("/projects/"):-len("/state")]
+        proj = _STORE.load()["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        return 200, projects.project_state(proj)
+    if p.startswith("/projects/") and p.endswith("/setup"):
+        pid = p[len("/projects/"):-len("/setup")]
+        proj = _STORE.load()["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        return 200, proj["steps"]
+    if p.startswith("/projects/") and p.endswith("/setup/run") and m == "POST":
+        pid = p[len("/projects/"):-len("/setup/run")]
+        step = (body or {}).get("step")
+        try:
+            return 200, projects.run_step(_STORE, pid, step)
+        except ValueError as e:
+            return 404, {"error": str(e)}
+    if p.startswith("/projects/"):
+        pid = p[len("/projects/"):]
+        proj = _STORE.load()["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        if m == "GET":
+            return 200, proj
+
+    # --- OAuth (PKCE, OAuth App; contracts.md §1) --------------------------
+    if p == "/oauth/authorize" and m == "POST":
+        settings = _STORE.load()["settings"]["github"]
+        client_id = settings.get("client_id") or ""
+        if not client_id:
+            return 400, {"error": "no github client_id "
+                                  "(Settings → github.client_id)"}
+        port = int((body or {}).get("port")
+                   or _STORE.load()["settings"].get("oauth", {}).get("port", 8742))
+        verifier = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+        challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        st = os.urandom(8).hex()
+
+        def mut(doc):
+            doc["oauth"] = {"verifier": verifier, "state": st,
+                            "port": port, "ts": time.time()}
+        _STORE.save(mut)
+        url = ("https://github.com/login/oauth/authorize"
+               "?client_id=%s&scope=repo&response_type=code"
+               "&redirect_uri=%s"
+               "&state=%s&code_challenge=%s&code_challenge_method=S256"
+               % (client_id,
+                  urllib.parse.quote("http://127.0.0.1:%d/oauth/callback"
+                                     % port, safe=""),
+                  st, challenge))
+        return 200, {"url": url,
+                    "callback": "http://127.0.0.1:%d/oauth/callback" % port}
+    if p == "/oauth/callback" and m == "GET":
+        code = q.get("code", [""])[0]
+        st = q.get("state", [""])[0]
+        doc = _STORE.load()
+        pend = doc.get("oauth") or {}
+        if not code or not pend or st != pend.get("state"):
+            return 400, {"error": "bad or missing code/state"}
+        token_url_data = json.dumps({
+            "client_id": doc["settings"]["github"]["client_id"],
+            "code": code,
+            "code_verifier": pend["verifier"],
+            "redirect_uri": "http://127.0.0.1:%s/oauth/callback" % pend["port"],
+        }).encode()
+        try:
+            with urllib.request.urlopen(
+                    urllib.request.Request(
+                        "https://github.com/login/oauth/access_token",
+                        data=token_url_data,
+                        headers={"Accept": "application/json",
+                                 "Content-Type": "application/json"}),
+                    timeout=30) as r:
+                tok = json.loads(r.read())
+        except Exception as e:  # noqa: BLE001 — surface as a leg blocker
+            return 502, {"error": "token exchange failed: %s" % e}
+        if "access_token" not in tok:
+            return 502, {"error": tok.get("error", "token exchange failed")}
+        tpath = os.path.join(_DATA_DIR,
+                            doc["settings"]["github"].get("token_file",
+                                                         "github-token"))
+        fd = os.open(tpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(tok["access_token"])
+
+        def mut(d):
+            d.pop("oauth", None)
+        _STORE.save(mut)
+        return 200, {"ok": True, "token_file": tpath}
+
+    # --- ledger (WS1 1b) ----------------------------------------------------
+    if p == "/ledger/beads" and m == "GET":
+        proj = q.get("project", [""])[0] or None
+        return 200, ledger.beads(_STORE, proj)
+    if p == "/ledger/ready" and m == "GET":
+        proj = q.get("project", [""])[0] or None
+        return 200, ledger.ready(_STORE, proj)
+    if p == "/ledger/claim" and m == "POST":
+        b = body or {}
+        try:
+            return 200, ledger.claim(_STORE, _DATA_DIR,
+                                     b.get("project"), b.get("bead"),
+                                     b.get("by") or "anonymous")
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/ledger/release" and m == "POST":
+        b = body or {}
+        try:
+            return 200, ledger.release(_STORE, _DATA_DIR,
+                                       b.get("project"), b.get("bead"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/ledger/heartbeat" and m == "POST":
+        b = body or {}
+        try:
+            return 200, ledger.heartbeat(_STORE, b.get("project"),
+                                         b.get("bead"),
+                                         b.get("by") or "anonymous")
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/ledger/approve" and m == "POST":
+        b = body or {}
+        try:
+            return 200, ledger.approve(_STORE, _DATA_DIR,
+                                       b.get("project"), b.get("bead"),
+                                       b.get("by") or "anonymous")
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/ledger/link-pr" and m == "POST":
+        b = body or {}
+        try:
+            return 200, ledger.link_pr(_STORE, _DATA_DIR,
+                                       b.get("project"), b.get("bead"),
+                                       int(b.get("number")))
+        except (ValueError, KeyError, TypeError) as e:
+            return 400, {"error": str(e)}
+    if p == "/ledger/learn" and m == "POST":
+        b = body or {}
+        try:
+            return 200, ledger.add_learning(_STORE, b.get("project"),
+                                            b.get("bead"),
+                                            b.get("text", ""))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/ledger/poll" and m == "POST":
+        return 200, {"polled": ledger.poll_once(_STORE, _DATA_DIR)}
+
+    # --- issues / bridge (WS1 1c) -------------------------------------------
+    if p == "/issues/linked" and m == "GET":
+        proj = q.get("project", [""])[0] or None
+        return 200, bridge.linked_issues(_STORE.load(), proj)
+    if p == "/issues/bridge/status" and m == "GET":
+        proj = q.get("project", [""])[0] or None
+        return 200, bridge.status(_STORE, _DATA_DIR, proj)
+    if p == "/issues/bridge/eligibility" and m == "GET":
+        doc = _STORE.load()
+        proj = q.get("project", [""])[0]
+        if proj:
+            return 200, bridge.eligibility_rules(doc, proj)
+        return 200, {pid: bridge.eligibility_rules(doc, pid)
+                     for pid in doc["projects"]}
+    if p == "/issues/bridge/sync" and m == "POST":
+        b = body or {}
+        try:
+            return 200, bridge.sync(_STORE, _DATA_DIR, b.get("project"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+
+    # --- library (WS2) --------------------------------------------------------
+    if p == "/library/items" and m == "GET":
+        return 200, library.list_items(_STORE,
+                                       q.get("type", [""])[0] or None,
+                                       q.get("tag", [""])[0] or None)
+    if p == "/library/items" and m == "POST":
+        try:
+            return 201, library.add_item(_STORE, body or {})
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p.startswith("/library/items/") and p.endswith("/edit") and m == "POST":
+        iid = p[len("/library/items/"):-len("/edit")]
+        try:
+            return 200, library.edit_item(_STORE, iid, body or {})
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p.startswith("/library/items/"):
+        iid = p[len("/library/items/"):]
+        doc = _STORE.load()
+        if iid not in doc["library"]["items"]:
+            return 404, {"error": "no such item: %s" % iid}
+        if m == "GET":
+            return 200, doc["library"]["items"][iid]
+        if m == "DELETE":
+            try:
+                return 200, library.delete_item(_STORE, iid)
+            except (ValueError, KeyError) as e:
+                return 400, {"error": str(e)}
+    if p == "/library/snapshots" and m == "GET":
+        return 200, library.snapshots(_STORE)
+    if p == "/library/restore" and m == "POST":
+        try:
+            return 200, library.restore(_STORE, (body or {}).get("ts"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+
+    if p == "/loadouts" and m == "GET":
+        doc = _STORE.load()
+        out = []
+        for lo in doc["library"]["loadouts"].values():
+            lo = dict(lo)
+            lo["items"] = [i["id"] for i in
+                           library.resolve_loadout(doc, lo)]
+            out.append(lo)
+        return 200, out
+    if p == "/loadouts" and m == "POST":
+        try:
+            return 201, library.create_loadout(_STORE, body or {})
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p.startswith("/loadouts/"):
+        lid = p[len("/loadouts/"):]
+        doc = _STORE.load()
+        if lid.endswith("/assign") and m == "POST":
+            lid = lid[:-len("/assign")]
+            lo = doc["library"]["loadouts"].get(lid)
+            if not lo:
+                return 404, {"error": "no such loadout: %s" % lid}
+            try:
+                return 200, library.assign_loadout(
+                    _STORE, (body or {}).get("project"), lid)
+            except (ValueError, KeyError) as e:
+                return 400, {"error": str(e)}
+        lo = doc["library"]["loadouts"].get(lid)
+        if not lo:
+            return 404, {"error": "no such loadout: %s" % lid}
+        if m == "GET":
+            out = dict(lo)
+            out["items"] = [i["id"] for i in library.resolve_loadout(doc, lo)]
+            return 200, out
+        if m == "POST":
+            try:
+                return 200, library.update_loadout(_STORE, lid, body or {})
+            except (ValueError, KeyError) as e:
+                return 400, {"error": str(e)}
+
+    # --- generation (WS2) ------------------------------------------------------
+    if p == "/generate/preview" and m == "POST":
+        b = body or {}
+        try:
+            return 200, emitters.generate_preview(
+                _STORE, _DATA_DIR, b.get("project"), b.get("harnesses"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/generate/run" and m == "POST":
+        b = body or {}
+        try:
+            return 200, emitters.generate_run(
+                _STORE, _DATA_DIR, b.get("project"), b.get("harnesses"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+
+    # --- fleet (WS1 1b views) --------------------------------------------------
+    if p == "/fleet/ready" and m == "GET":
+        return 200, ledger.ready(_STORE)
+    if p == "/fleet/claims" and m == "GET":
+        return 200, [b for b in ledger.beads(_STORE)
+                     if b["state"] == "claimed"]
+    if p == "/fleet/closed" and m == "GET":
+        return 200, [b for b in ledger.beads(_STORE)
+                     if b["state"] == "closed"]
+
+    # --- workflow engine (WS4) ---------------------------------------------------
+    if p == "/workflow/graph" and m == "GET":
+        proj = q.get("project", [""])[0]
+        g = workflow.get_graph(_STORE, proj)
+        return 200, g if g else {"project": proj, "nodes": [], "edges": []}
+    if p == "/workflow/graph" and m == "POST":
+        b = body or {}
+        try:
+            return 200, workflow.save_graph(_STORE, b.get("project"),
+                                            b.get("graph"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/workflow/start" and m == "POST":
+        try:
+            return 201, workflow.start_run(
+                _STORE, (body or {}).get("project"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/workflow/runs" and m == "GET":
+        proj = q.get("project", [""])[0] or None
+        return 200, workflow.runs(_STORE, proj)
+    if p == "/workflow/step" and m == "POST":
+        try:
+            return 200, workflow.step_run(
+                _STORE, None, (body or {}).get("run"))
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p == "/workflow/approve" and m == "POST":
+        b = body or {}
+        try:
+            return 200, workflow.approve_run(
+                _STORE, b.get("run"), b.get("by") or "anonymous")
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+    if p.startswith("/workflow/runs/"):
+        rid = p[len("/workflow/runs/"):]
+        doc = _STORE.load()
+        if rid not in doc["workflow_runs"]:
+            return 404, {"error": "no such run: %s" % rid}
+        return 200, doc["workflow_runs"][rid]
+
+    return 404, {"error": "no route %s %s" % (m, p)}
