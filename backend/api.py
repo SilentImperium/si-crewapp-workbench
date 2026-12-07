@@ -252,6 +252,20 @@ def _route(method, path, body=None):
                                   "(Settings → github.client_id)"}
         port = int((body or {}).get("port")
                    or _STORE.load()["settings"].get("oauth", {}).get("port", 8742))
+        # refuse up front if this instance cannot receive the callback —
+        # sending the user to GitHub for a callback that can never land
+        # (or that lands on the wrong instance) is a worse failure
+        lis = _STORE.load().get("oauth_listener") or {}
+        if lis and not lis.get("ok"):
+            return 400, {"error": lis.get("error") or
+                         "the oauth callback listener is not running — "
+                         "restart this app"}
+        if lis and lis.get("port") != port:
+            return 400, {"error":
+                         "the callback listener is bound to port %s, but "
+                         "this authorize would redirect to %s — restart "
+                         "this app after changing the port"
+                         % (lis.get("port"), port)}
         verifier = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
         challenge = base64.urlsafe_b64encode(
             hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -276,8 +290,30 @@ def _route(method, path, body=None):
         st = q.get("state", [""])[0]
         doc = _STORE.load()
         pend = doc.get("oauth") or {}
-        if not code or not pend or st != pend.get("state"):
-            return 400, {"error": "bad or missing code/state"}
+        lis = doc.get("oauth_listener") or {}
+        if not code:
+            return 400, {"error":
+                         "callback arrived without a 'code' — GitHub did "
+                         "not issue one for this authorize request. "
+                         "Nothing was stored."}
+        if not pend.get("state"):
+            want = lis.get("port") or \
+                doc["settings"].get("oauth", {}).get("port", 8742)
+            return 400, {"error":
+                         "no authorize request is pending on this backend — "
+                         "this callback reached a workbench instance that "
+                         "never started it (its callback port is %s; if "
+                         "two instances are running, only one can hold "
+                         "it). Restart the instance you authorized from "
+                         "and click Authorize again." % want}
+        if st != pend.get("state"):
+            return 400, {"error":
+                         "state mismatch — this callback belongs to a "
+                         "different authorize attempt than this backend is "
+                         "waiting for. Usually this means the callback "
+                         "port is held by a different workbench instance. "
+                         "Close the other instance, restart this app, and "
+                         "click Authorize again."}
         if not pend.get("verifier"):
             return 400, {"error": "pending oauth has no verifier; re-authorize"}
         token_url_data = json.dumps({

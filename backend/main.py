@@ -27,20 +27,61 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import api  # noqa: E402
 
 
-def _oauth_listener(port):
-    """Loopback-only; serves /oauth/callback (PKCE redirect target)."""
+def _callback_page(status, payload):
+    """Human-readable page for the browser tab GitHub redirects to. Raw
+    JSON in a tab is how users end up confused by opaque errors, so say
+    it plainly instead."""
+    import html as _html
+    if status == 200:
+        tf = payload.get("token_file") or ""
+        detail = (" The token is stored in <code>%s</code>."
+                  % _html.escape(tf) if tf else "")
+        return ("<!doctype html><meta charset=utf-8>"
+                "<title>SI Workbench — GitHub authorized</title>"
+                "<body style='font-family:sans-serif;background:#0f172a;"
+                "color:#e2e8f0;padding:48px;max-width:640px;margin:auto'>"
+                "<h2>&#10003; GitHub authorized</h2>"
+                "<p>The token has been installed.%s</p>"
+                "<p>You can close this tab and return to the workbench."
+                "</p></body>" % detail)
+    err = _html.escape(payload.get("error") or "unknown error")
+    return ("<!doctype html><meta charset=utf-8>"
+            "<title>SI Workbench — GitHub authorization failed</title>"
+            "<body style='font-family:sans-serif;background:#0f172a;"
+            "color:#e2e8f0;padding:48px;max-width:640px;margin:auto'>"
+            "<h2 style='color:#fca5a5'>&#9888; GitHub authorization did "
+            "not complete</h2>"
+            "<p style='color:#fca5a5'>%s</p>"
+            "<p>This page is served by the workbench's loopback listener; "
+            "the message above is its own diagnosis.</p></body>" % err)
+
+
+def _start_oauth_listener(store, port):
+    """Bind the loopback-only listener (127.0.0.1) that receives the PKCE
+    OAuth callback, and record the outcome in the store as
+    ``oauth_listener`` so routes and UI can be honest about it.
+
+    The port is NOT negotiable: the GitHub OAuth App's registered
+    redirect_uri pins it (http://127.0.0.1:<port>/oauth/callback), so a
+    fallback port would only trade one honest failure for a confusing
+    one. A busy port means another instance owns OAuth — say so loudly
+    (stderr, so gateway-mode stdout stays pure NDJSON) and let
+    /oauth/authorize refuse up front instead of sending the user off to
+    GitHub for a callback that can never land."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    status = {"ok": False, "port": port, "error": None}
+    server = None
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path.startswith("/oauth/callback"):
-                status, payload = api.dispatch("GET", self.path)
-                data = json.dumps(payload).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                st, payload = api.dispatch("GET", self.path)
+                self.send_response(st)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
-                self.wfile.write(data)
+                self.wfile.write(_callback_page(st, payload).encode("utf-8"))
             else:
                 self.send_response(404)
                 self.end_headers()
@@ -48,7 +89,31 @@ def _oauth_listener(port):
         def log_message(self, *a):
             pass
 
-    ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        status["ok"] = True
+    except OSError as e:
+        status["error"] = (
+            "port %d is already in use (%s) — this instance cannot receive "
+            "the OAuth callback. Another process — most likely another "
+            "workbench instance — owns it." % (port, e))
+    try:
+        def mut(doc):
+            doc["oauth_listener"] = dict(status)
+        store.save(mut)
+    except OSError:
+        pass  # store unwritable: the stderr warning still lands in logs
+    if status["ok"]:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        print("si-workbench oauth callback listener: 127.0.0.1:%d (loopback)"
+              % port, file=sys.stderr, flush=True)
+    else:
+        print("si-workbench WARNING: %s" % status["error"],
+              file=sys.stderr, flush=True)
+        print("si-workbench OAuth authorize will be refused until this app "
+              "is restarted with port %d free." % port,
+              file=sys.stderr, flush=True)
+    return status
 
 
 def _read_body(handler):
@@ -185,16 +250,11 @@ def main():
     args = ap.parse_args()
 
     api.init(args.data_dir)
-    oauth_port = None
-    try:
-        oauth_port = api._STORE.load()["settings"].get("oauth", {}).get("port", 8742)
-        threading.Thread(target=_oauth_listener, args=(oauth_port,),
-                         daemon=True).start()
-    except OSError:
-        pass  # callback port busy: PKCE flow unavailable, app still works
+    oauth_port = api._STORE.load()["settings"].get("oauth", {}).get(
+        "port", 8742)
+    _start_oauth_listener(api._STORE, oauth_port)
     if args.dev:
-        print("si-workbench dev: http://127.0.0.1:%d  (oauth loopback :%s)"
-              % (args.port, oauth_port or "n/a"), flush=True)
+        print("si-workbench dev: http://127.0.0.1:%d" % args.port, flush=True)
         _run_dev(args.port)
     elif args.gateway:
         _run_gateway()
