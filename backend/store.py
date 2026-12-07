@@ -49,7 +49,7 @@ class Store:
             self._write(json.loads(json.dumps(DEFAULT_DOC)))
 
     def _read(self):
-        with open(self.path, "r", encoding="utf-8") as f:
+        with open(self.path, "r", encoding="utf-8-sig") as f:
             return json.load(f)
 
     def _write(self, doc):

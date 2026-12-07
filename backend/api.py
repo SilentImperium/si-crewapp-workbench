@@ -23,6 +23,15 @@ _STORE = None
 _DATA_DIR = None
 
 
+def default_data_dir():
+    """Host convention (matches the app family): $KIROCREW_HOME
+    (default ~/.kiro/crew)/apps/si-crewapp-workbench/data. Shared by main.py
+    and mcp.py so both surfaces always see the same store."""
+    crew_home = os.environ.get("KIROCREW_HOME") or os.path.join(
+        os.path.expanduser("~"), ".kiro", "crew")
+    return os.path.join(crew_home, "apps", "si-crewapp-workbench", "data")
+
+
 def init(data_dir):
     global _STORE, _DATA_DIR
     _DATA_DIR = data_dir
@@ -35,7 +44,16 @@ def init(data_dir):
 
 
 def dispatch(method, path, body=None):
-    """Return (status, payload). ``path`` may include a query string."""
+    """Return (status, payload). ``path`` may include a query string.
+    Adapters (dev/host/gateway/mcp) must never crash on a stray
+    exception, so anything unexpected surfaces as a 500 payload."""
+    try:
+        return _route(method, path, body)
+    except Exception as e:  # noqa: BLE001
+        return 500, {"error": "%s: %s" % (type(e).__name__, e)}
+
+
+def _route(method, path, body=None):
     p = (path or "/").split("?")[0]
     q = (urllib.parse.parse_qs(path.split("?")[1]) if "?" in (path or "") else {})
     m = method.upper()
@@ -92,6 +110,29 @@ def dispatch(method, path, body=None):
             return 200, projects.run_step(_STORE, pid, step)
         except ValueError as e:
             return 404, {"error": str(e)}
+    if p.startswith("/projects/") and p.endswith("/setup/enable") and m == "POST":
+        pid = p[len("/projects/"):-len("/setup/enable")]
+        b = body or {}
+
+        def mut(doc):
+            proj = doc["projects"].get(pid)
+            if not proj:
+                raise ValueError("no such project: %s" % pid)
+            sid = b.get("step")
+            want = b.get("enabled")  # None → toggle
+            out = []
+            for s in proj["steps"]:
+                if sid and s["id"] != sid:
+                    continue
+                s["enabled"] = (not s["enabled"]) if want is None else bool(want)
+                out.append(s)
+            proj["updated"] = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            return out
+        try:
+            return 200, _STORE.save(mut)
+        except ValueError as e:
+            return 404, {"error": str(e)}
     if p.startswith("/projects/"):
         pid = p[len("/projects/"):]
         proj = _STORE.load()["projects"].get(pid)
@@ -135,6 +176,8 @@ def dispatch(method, path, body=None):
         pend = doc.get("oauth") or {}
         if not code or not pend or st != pend.get("state"):
             return 400, {"error": "bad or missing code/state"}
+        if not pend.get("verifier"):
+            return 400, {"error": "pending oauth has no verifier; re-authorize"}
         token_url_data = json.dumps({
             "client_id": doc["settings"]["github"]["client_id"],
             "code": code,
@@ -220,6 +263,13 @@ def dispatch(method, path, body=None):
                                             b.get("text", ""))
         except (ValueError, KeyError) as e:
             return 400, {"error": str(e)}
+    if p == "/ledger/learnings" and m == "GET":
+        proj = q.get("project", [""])[0] or None
+        out = []
+        for b in ledger.beads(_STORE, proj):
+            for l in b.get("learnings") or []:
+                out.append(dict(l, bead=b["id"], state=b["state"]))
+        return 200, out
     if p == "/ledger/poll" and m == "POST":
         return 200, {"polled": ledger.poll_once(_STORE, _DATA_DIR)}
 

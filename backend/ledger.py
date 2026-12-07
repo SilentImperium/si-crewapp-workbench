@@ -20,10 +20,6 @@ def _now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _ts(doc):
-    return _now()
-
-
 def bead_id(project, issue, title):
     seed = ("%s#%s|%s" % (project, issue.get("number", ""), title)).encode()
     return "bead_" + hashlib.sha1(seed).hexdigest()[:12]

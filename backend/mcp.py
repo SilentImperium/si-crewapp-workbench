@@ -142,9 +142,8 @@ def handle(msg):
 
 
 def main():
-    api.init(os.environ.get(
-        "SI_WORKBENCH_DATA",
-        os.path.join(os.path.expanduser("~"), ".si-workbench")))
+    api.init(os.environ.get("SI_WORKBENCH_DATA",
+                            api.default_data_dir()))
     for line in sys.stdin:
         line = line.strip()
         if not line:

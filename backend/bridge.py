@@ -8,6 +8,8 @@ the Issues tab is a read-only reflection of this bridge.
 """
 import json
 import os
+import urllib.parse
+import urllib.request
 
 import ledger
 
@@ -15,9 +17,33 @@ import ledger
 def _mock_issues(data_dir):
     p = os.path.join(data_dir, "mock-github.json")
     if os.path.exists(p):
-        with open(p, "r", encoding="utf-8") as f:
+        # utf-8-sig: tolerate a BOM (Windows editors add one)
+        with open(p, "r", encoding="utf-8-sig") as f:
             return json.load(f).get("issues", [])
     return []
+
+
+def _real_issues(store, data_dir, pid):
+    """Real-mode issue list from the GitHub API. Returns (issues, error) —
+    an error is reported, never treated as "no issues" (honest legs)."""
+    doc = store.load()
+    token = ledger._token(doc)
+    if not token:
+        return [], "no github token — authorize in Settings"
+    repo = doc["projects"].get(pid, {}).get("repo", {})
+    if not repo.get("owner") or not repo.get("repo"):
+        return [], "project has no repo owner/repo"
+    label = doc["settings"]["bridge"].get("label", "bead")
+    url = ("https://api.github.com/repos/%s/%s/issues?state=open&labels=%s"
+           % (repo["owner"], repo["repo"], urllib.parse.quote(label)))
+    req = urllib.request.Request(url, headers={
+        "Authorization": "token " + token,
+        "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read()), None
+    except Exception as e:  # noqa: BLE001 — surface, never silent
+        return [], "issue list failed: %s" % e
 
 
 def eligibility_rules(doc, project):
@@ -51,10 +77,9 @@ def sync(store, data_dir, project=None):
     save, and the store lock is not reentrant (a nested save deadlocks).
     """
     doc = store.load()
-    report = {"created": [], "existing": [], "skipped": []}
+    report = {"created": [], "existing": [], "skipped": [], "errors": []}
     pids = [project] if project else list(doc["projects"].keys())
-    issues = (_mock_issues(data_dir)
-              if doc["settings"]["github"].get("mock") else [])
+    mock = doc["settings"]["github"].get("mock")
     for pid in pids:
         proj = doc["projects"].get(pid, {})
         if not proj:
@@ -63,6 +88,12 @@ def sync(store, data_dir, project=None):
         idx = ledger._bead_index(doc).get(pid, {})
         bridged = {b["issue"]["number"] for b in idx.values()
                    if b.get("issue")}
+        if mock:
+            issues = _mock_issues(data_dir)
+        else:
+            issues, err = _real_issues(store, data_dir, pid)
+            if err:
+                report["errors"].append({"project": pid, "error": err})
         for issue in issues:
             if issue.get("repo") and rules["repo"] and \
                     issue["repo"] != rules["repo"]:

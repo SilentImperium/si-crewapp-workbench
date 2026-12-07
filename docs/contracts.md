@@ -34,6 +34,10 @@ re-checks open beads' gate legs every `poll_minutes` (default **5**):
 - **Mock mode:** `settings.github.mock = true` → legs are driven by a local
   JSON fixture file instead of the API, so the gate mechanics are provable
   before a real merge (WS1 proof gate, step 1 of 2).
+- **Bridge issue listing:** mock mode reads `data/mock-github.json`; real
+  mode fetches open issues with the configured label via
+  `GET /repos/{o}/{r}/issues`. A missing token or a failed fetch is reported
+  as an error in the sync report — never silently treated as "no issues".
 
 ## 2. Crew Gateway (state shape)
 

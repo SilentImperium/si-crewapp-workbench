@@ -198,7 +198,7 @@ def run_step(store, pid, step_id=None):
                 s["status"] = "done"
             elif s["id"] == "ledger-init":
                 proj["ledger"]["attached"] = True
-                doc["beads"].setdefault(pid, [])   # factory ledger namespace
+                doc["beads"].setdefault(pid, {})   # factory ledger namespace
                 s["status"] = "done"
             elif s["id"] == "provisioning":
                 s["status"] = "needs-run"

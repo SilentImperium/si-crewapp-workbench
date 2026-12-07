@@ -23,12 +23,42 @@ def save_graph(store, project, graph):
     def mut(doc):
         if project not in doc["projects"]:
             raise ValueError("no such project: %s" % project)
-        for n in graph.get("nodes", []):
+        nodes = graph.get("nodes", [])
+        ids = [n.get("id") for n in nodes]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate node ids")
+        for n in nodes:
             if n.get("type") not in NODE_TYPES:
                 raise ValueError("unknown node type: %s" % n.get("type"))
+        idset = set(ids)
+        for e in graph.get("edges", []):
+            if e.get("from") not in idset or e.get("to") not in idset:
+                raise ValueError("edge %s→%s references unknown node"
+                                 % (e.get("from"), e.get("to")))
+        _assert_acyclic(ids, graph.get("edges", []))
         doc["projects"][project]["workflow"] = graph
         return graph
     return store.save(mut)
+
+
+def _assert_acyclic(ids, edges):
+    """Kahn's algorithm — a cycle would pin a run at 'running' forever."""
+    preds = {i: 0 for i in ids}
+    succ = {i: [] for i in ids}
+    for e in edges:
+        preds[e["to"]] += 1
+        succ[e["from"]].append(e["to"])
+    queue = [i for i in ids if preds[i] == 0]
+    seen = 0
+    while queue:
+        cur = queue.pop()
+        seen += 1
+        for nxt in succ[cur]:
+            preds[nxt] -= 1
+            if preds[nxt] == 0:
+                queue.append(nxt)
+    if seen != len(ids):
+        raise ValueError("workflow graph contains a cycle")
 
 
 def get_graph(store, project):

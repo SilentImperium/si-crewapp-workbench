@@ -100,10 +100,18 @@ def _match(entry, item):
     return False
 
 
+def _inc_entries(loadout):
+    """Canonical includes + tolerance for a legacy bare ``items`` id-list."""
+    inc = list(loadout.get("includes") or [])
+    for x in loadout.get("items") or []:
+        inc.append(x if isinstance(x, dict) else {"id": x})
+    return inc
+
+
 def resolve_loadout(doc, loadout):
     """Apply the locked filter semantics; returns the item list."""
     items = _lib(doc)["items"]
-    inc, exc = loadout.get("includes") or [], loadout.get("excludes") or []
+    inc, exc = _inc_entries(loadout), loadout.get("excludes") or []
     out = []
     for iid, item in items.items():
         if any(_match(e, item) for e in inc) and \
@@ -118,7 +126,12 @@ def create_loadout(store, loadout):
         if lid in _lib(doc)["loadouts"]:
             raise ValueError("loadout exists: %s" % lid)
         rec = dict(loadout)
+        # normalize a bare items id-list into canonical includes entries
+        if isinstance(rec.get("items"), list):
+            rec["includes"] = _inc_entries(rec)
+            del rec["items"]
         rec["id"] = lid
+        rec.setdefault("excludes", [])
         _lib(doc)["loadouts"][lid] = rec
         _snapshot(doc, "change", "loadout %s" % lid)
         return rec

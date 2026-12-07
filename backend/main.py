@@ -51,24 +51,42 @@ def _oauth_listener(port):
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
+def _read_body(handler):
+    """(status, payload) or (None, body): parse the request body."""
+    length = int(handler.headers.get("Content-Length") or 0)
+    raw = handler.rfile.read(length) if length else b""
+    if not raw:
+        return None, None
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return 400, {"error": "body is not valid JSON"}
+    if not isinstance(body, (dict, list)):
+        return 400, {"error": "body must be a JSON object"}
+    return None, body
+
+
+def _respond(handler, status, payload, cors=False):
+    data = json.dumps(payload).encode()
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    if cors:
+        handler.send_header("Access-Control-Allow-Origin", "*")
+    handler.end_headers()
+    handler.wfile.write(data)
+
+
 def _run_dev(port):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
         def _handle(self):
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length) if length else b""
-            body = json.loads(raw) if raw else None
-            if body is not None and not isinstance(body, (dict, list)):
-                status, payload = 400, {"error": "body must be a JSON object"}
-            else:
-                status, payload = api.dispatch(self.command, self.path, body)
-            data = json.dumps(payload).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            self.wfile.write(data)
+            bad, body = _read_body(self)
+            if bad:
+                _respond(self, bad, body, cors=True)
+                return
+            status, payload = api.dispatch(self.command, self.path, body)
+            _respond(self, status, payload, cors=True)
 
         do_GET = do_POST = do_PUT = do_DELETE = _handle
 
@@ -104,18 +122,12 @@ def _run_host(port):
                 self.send_response(404)
                 self.end_headers()
                 return
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length) if length else b""
-            body = json.loads(raw) if raw else None
-            if body is not None and not isinstance(body, (dict, list)):
-                status, payload = 400, {"error": "body must be a JSON object"}
-            else:
-                status, payload = api.dispatch(method, route, body)
-            data = json.dumps(payload).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(data)
+            bad, body = _read_body(self)
+            if bad:
+                _respond(self, bad, body)
+                return
+            status, payload = api.dispatch(method, route, body)
+            _respond(self, status, payload)
 
         do_GET = do_POST = do_PUT = do_DELETE = _handle
 
@@ -158,14 +170,6 @@ def _run_gateway():
         print(json.dumps({"status": status, "body": body2}), flush=True)
 
 
-def _default_data_dir():
-    """Host convention (matches the app family): $KIROCREW_HOME
-    (default ~/.kiro/crew)/apps/si-crewapp-workbench/data."""
-    crew_home = os.environ.get("KIROCREW_HOME") or os.path.join(
-        os.path.expanduser("~"), ".kiro", "crew")
-    return os.path.join(crew_home, "apps", "si-crewapp-workbench", "data")
-
-
 def main():
     ap = argparse.ArgumentParser(description="SI Workbench backend")
     ap.add_argument("--dev", action="store_true",
@@ -177,7 +181,7 @@ def main():
                     help="listen port (host mode: the PORT env var)")
     ap.add_argument("--data-dir",
                     default=os.environ.get("SI_WORKBENCH_DATA",
-                                           _default_data_dir()))
+                                           api.default_data_dir()))
     args = ap.parse_args()
 
     api.init(args.data_dir)

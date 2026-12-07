@@ -29,16 +29,22 @@ def _content_text(item, data_dir):
     c = item.get("content") or {}
     if "inline" in c:
         return c["inline"]
-    p = os.path.join(data_dir, c.get("file", ""))
+    if not data_dir:
+        return ""
+    # file content must stay inside the data dir (no .. escapes)
+    root = os.path.realpath(data_dir)
+    p = os.path.realpath(os.path.join(root, c.get("file", "")))
+    if p != root and not p.startswith(root + os.sep):
+        return ""
     if os.path.exists(p):
         return open(p, "r", encoding="utf-8").read()
     return ""
 
 
-def _mcp_json(items):
+def _mcp_json(items, data_dir):
     servers = {}
     for i in items:
-        raw = _content_text(i, None) or "{}"
+        raw = _content_text(i, data_dir) or "{}"
         cfg = json.loads(raw) if raw.strip() else {}
         servers[_slug(i)] = cfg
     return servers
@@ -69,7 +75,7 @@ def _plan_universal(items, data_dir):
     mcp = [i for i in items if i["type"] == "mcp"]
     if mcp:
         files.append({"path": "mcp.json", "emitter": "universal",
-                      "content": json.dumps({"mcpServers": _mcp_json(mcp)},
+                      "content": json.dumps({"mcpServers": _mcp_json(mcp, data_dir)},
                                             indent=2)})
     return files
 
@@ -91,7 +97,7 @@ def _plan_kiro(items, data_dir):
             emit(".kiro/agents/%s.md" % s, txt)
     mcp = [i for i in items if i["type"] == "mcp"]
     if mcp:
-        emit(".kiro/mcp.json", json.dumps({"mcpServers": _mcp_json(mcp)}, indent=2))
+        emit(".kiro/mcp.json", json.dumps({"mcpServers": _mcp_json(mcp, data_dir)}, indent=2))
     hooks = [i for i in items if i["type"] == "hooks"]
     if hooks:
         emit(".kiro/hooks.json",
@@ -124,7 +130,7 @@ def _plan_claude(items, data_dir):
     mcp = [i for i in items if i["type"] == "mcp"]
     if mcp:
         files.append({"path": ".mcp.json", "emitter": "claude-code",
-                      "content": json.dumps({"mcpServers": _mcp_json(mcp)},
+                      "content": json.dumps({"mcpServers": _mcp_json(mcp, data_dir)},
                                             indent=2)})
     hooks = [i for i in items if i["type"] == "hooks"]
     if hooks:
@@ -156,7 +162,7 @@ def _plan_opencode(items, data_dir):
     cfg = {}
     mcp = [i for i in items if i["type"] == "mcp"]
     if mcp:
-        cfg["mcp"] = _mcp_json(mcp)
+        cfg["mcp"] = _mcp_json(mcp, data_dir)
     hooks = [i for i in items if i["type"] == "hooks"]
     if hooks:
         cfg["hooks"] = {i["id"]: json.loads(_content_text(i, data_dir) or "{}")
@@ -188,7 +194,7 @@ def _plan_codex(items, data_dir):
     mcp = [i for i in items if i["type"] == "mcp"]
     if mcp:
         files.append({"path": "codex/mcp.json", "emitter": "codex",
-                      "content": json.dumps({"mcpServers": _mcp_json(mcp)},
+                      "content": json.dumps({"mcpServers": _mcp_json(mcp, data_dir)},
                                             indent=2)})
     return files
 
@@ -206,7 +212,7 @@ def _plan_roo(items, data_dir):
     mcp = [i for i in items if i["type"] == "mcp"]
     if mcp:
         files.append({"path": ".roo/mcp.json", "emitter": "roo",
-                      "content": json.dumps({"mcpServers": _mcp_json(mcp)},
+                      "content": json.dumps({"mcpServers": _mcp_json(mcp, data_dir)},
                                             indent=2)})
     return files
 
