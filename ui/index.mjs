@@ -1247,9 +1247,10 @@ function setup() {
       h("div", { class: "card formcard" },
         h("h3", {}, "Update project"),
         h("p", { class: "muted" },
-          "Fix the record in place — no recreate needed. With owner+repo set, "
-          + "the git-baseline step will git init the folder and wire the "
-          + "origin remote for you."),
+          "Fix the record in place — no recreate needed. With owner+repo "
+          + "set, the git-baseline step commits what's on disk, creates the "
+          + "GitHub repo (private, empty) and pushes — it needs a GitHub "
+          + "token (Settings → GitHub)."),
         updForm(proj, ident)),
       h("div", { class: "card dangercard" },
         h("h3", { class: "danger-h" }, "Danger"),

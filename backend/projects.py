@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import time
 
+import bridge
+
 CODE_REPO_STEPS = [
     ("git-baseline", "git clone with a GitHub origin remote"),
     ("radar-onboard", "register with crew + Issue Radar"),
@@ -254,11 +256,17 @@ def _safe_git_init(path):
         return False, "git init failed: %s" % e
 
 
-def _bootstrap_git(proj):
-    """git init + origin remote for a folder that isn't a clone yet.
-    Never destructive: init preserves existing files, and an origin remote
-    that already points somewhere else is left untouched (refused, not
-    overwritten). Returns (ok, human note)."""
+def _bootstrap_git(proj, doc):
+    """git init + origin remote, then make the GitHub side real: commit
+    what's on disk, create the repo if missing, push. ``doc`` is the live
+    store document — passed through to bridge.ensure_repo (the store lock
+    is not reentrant, so nothing here may re-load the store). Never
+    destructive:
+    init preserves existing files, an origin remote that already points
+    somewhere else is left untouched (refused, not overwritten), and a
+    remote with commits we don't have is reported, never force-pushed.
+    Idempotent — safe to re-run after any partial state. Returns
+    (ok, human note)."""
     path = proj["path"]
     owner = proj["repo"]["owner"]
     repo = proj["repo"]["repo"]
@@ -266,9 +274,12 @@ def _bootstrap_git(proj):
     target = "%s/%s" % (owner, repo)
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
 
-    def run(*args):
+    def run(*args, timeout=None):
         return subprocess.run(["git"] + list(args), cwd=path, env=env,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, timeout=timeout)
+
+    def _err(r):
+        return (r.stderr or r.stdout or "").strip()[:300]
 
     try:
         if os.path.exists(path) and not os.path.isdir(path):
@@ -283,25 +294,62 @@ def _bootstrap_git(proj):
                            "git-init'ing a nested repo; point the project at "
                            "%s instead" % (path, enc, enc))
         remotes = det.get("remotes") or {}
-        if remotes.get("origin"):
-            # an origin already exists — never clobber it silently
-            if det.get("github_remote") == target:
-                return True, ("git repo ready: origin already %s (%s)"
-                              % (remotes["origin"], target))
+        wired = (remotes.get("origin")
+                 and (det.get("github_remote") or "").lower()
+                 == target.lower())
+        if remotes.get("origin") and not wired:
+            # an origin already exists pointing elsewhere — never clobber it
             return False, ("folder already has an origin remote (%s) — "
                            "refusing to overwrite it; if you mean to point "
                            "this project there, run: git remote set-url "
                            "origin %s" % (remotes["origin"], url))
-        r = run("init")
-        if r.returncode != 0:
-            return False, "git init failed: %s" % (
-                (r.stderr or r.stdout or "").strip()[:300])
-        r = run("remote", "add", "origin", url)
-        if r.returncode != 0:
-            return False, "git remote failed: %s" % (
-                (r.stderr or r.stdout or "").strip()[:300])
-        return True, ("git repo ready: origin %s (%s/%s)"
-                      % (url, owner, repo))
+        if not remotes.get("origin"):
+            r = run("init")
+            if r.returncode != 0:
+                return False, "git init failed: %s" % _err(r)
+            r = run("remote", "add", "origin", url)
+            if r.returncode != 0:
+                return False, "git remote failed: %s" % _err(r)
+        # --- the GitHub side: commit, create, push (all idempotent) -------
+        notes = []
+        had_head = run("rev-parse", "--verify", "HEAD").returncode == 0
+        if not had_head:
+            run("add", "-A")
+            files = run("diff", "--cached", "--name-only").stdout.strip()
+            files = files.splitlines() if files else []
+            if files:
+                r = run("commit", "-m",
+                        "initial commit — " + (proj.get("name") or repo))
+                if r.returncode != 0:
+                    return False, "git commit failed: %s" % _err(r)
+                had_head = True
+                notes.append("committed %d file%s" % (
+                    len(files), "" if len(files) == 1 else "s"))
+            else:
+                notes.append("folder empty — nothing to commit yet")
+        ok, why = bridge.ensure_repo(doc, owner, repo)
+        if not ok:
+            return False, ("local git ok%s, but the GitHub repo isn't ready: "
+                           "%s" % ((" (%s)" % "; ".join(notes)) if notes
+                                   else "", why))
+        notes.append(why)
+        if had_head:
+            branch = (run("branch", "--show-current").stdout.strip()
+                      or run("symbolic-ref", "--short", "HEAD").stdout.strip()
+                      or proj.get("baseline") or "main")
+            try:
+                r = run("push", "-u", "origin", branch, timeout=120)
+            except subprocess.TimeoutExpired:
+                return False, ("push timed out after 120s — git push needs "
+                               "git credentials (the Settings → GitHub token "
+                               "is for the API, not for git)")
+            if r.returncode != 0:
+                return False, ("repo ready but push failed: %s — if the "
+                               "remote already has commits, pull/merge "
+                               "first" % _err(r))
+            notes.append("pushed to %s" % branch)
+        return True, "git repo ready: origin %s (%s) — %s" % (
+            url, target, "; ".join(notes))
     except OSError as e:
         return False, "git bootstrap failed: %s" % e
 
@@ -393,9 +441,19 @@ def run_step(store, pid, step_id=None):
                 repo = proj["repo"]
                 has_path = bool(proj.get("path"))
                 slug_known = bool(repo.get("owner") and repo.get("repo"))
+                target = ("%s/%s" % (repo.get("owner"), repo.get("repo"))
+                          if slug_known else None)
                 det = (detect(proj["path"]) if has_path
                        else {"github_remote": None, "is_git": False})
-                if det.get("github_remote"):
+                if (target and (det.get("github_remote") or "").lower()
+                        == target.lower()):
+                    # origin already wired to this project's repo — the
+                    # GitHub side still has to be real: create the repo if
+                    # missing, commit, push. Idempotent, safe to re-run.
+                    ok, why = _bootstrap_git(proj, doc)
+                    s["status"] = "done" if ok else "failed"
+                    s["note"] = why
+                elif det.get("github_remote"):
                     # already a GitHub clone — done; backfill owner/repo
                     s["status"] = "done"
                     if not repo.get("owner"):
@@ -411,7 +469,7 @@ def run_step(store, pid, step_id=None):
                     # slug known + a path to work with: one-shot bootstrap.
                     # placed before the detect error so a folder that does
                     # not exist yet is created (and wired) instead of failing
-                    ok, why = _bootstrap_git(proj)
+                    ok, why = _bootstrap_git(proj, doc)
                     s["status"] = "done" if ok else "failed"
                     s["note"] = why
                 elif not has_path:

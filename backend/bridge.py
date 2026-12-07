@@ -8,6 +8,7 @@ the Issues tab is a read-only reflection of this bridge.
 """
 import json
 import os
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -80,6 +81,70 @@ def identity(store):
         "orgs": [(o.get("login") or "").strip() for o in orgs
                  if (o.get("login") or "").strip()],
     }
+
+
+def ensure_repo(doc, owner, name):
+    """Make the GitHub side real: create ``owner/name`` if it doesn't exist
+    yet (POST /user/repos when the owner is the authenticated user, else
+    POST /orgs/{owner}/repos — a personal repo of someone else can't be
+    created by you anyway). Idempotent: a 422 "name already exists" counts
+    as success. The repo is created PRIVATE and EMPTY (auto_init off) so a
+    local push fast-forwards cleanly; flip the visibility on github.com if
+    you meant otherwise. Takes the store DOCUMENT, not the store: the store
+    lock is not reentrant, so a caller running inside a store.save() mutate
+    must never re-load. Returns (ok, human note)."""
+    token = ledger._token(doc)
+    if not token:
+        return False, ("no github token — Settings → GitHub: run 'Authorize "
+                       "GitHub' (or paste one under 'Install token'), then "
+                       "re-run git-baseline")
+    hdr = {"Authorization": "token " + token,
+           "Accept": "application/vnd.github+json",
+           "User-Agent": "si-crewapp-workbench",
+           "Content-Type": "application/json"}
+
+    def _call(req):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except Exception:  # noqa: BLE001 — body is best-effort
+                return e.code, {}
+        except Exception as e:  # noqa: BLE001 — surface, never silent
+            return None, {"message": str(e)}
+
+    # who am I? decides user vs org endpoint (case-insensitive, as GitHub)
+    st, me = _call(urllib.request.Request(
+        "https://api.github.com/user", headers=hdr))
+    login = (me.get("login") or "") if isinstance(me, dict) else ""
+    if st != 200 or not login:
+        return False, ("github api /user failed (HTTP %s) — cannot tell "
+                       "whether %s is you or an organisation" % (st, owner))
+    if owner.lower() == login.lower():
+        url = "https://api.github.com/user/repos"
+    else:
+        url = "https://api.github.com/orgs/%s/repos" % urllib.parse.quote(owner)
+    st, body = _call(urllib.request.Request(
+        url, data=json.dumps({"name": name, "private": True,
+                              "auto_init": False}).encode(),
+        headers=hdr, method="POST"))
+    if st == 201:
+        return True, "repo %s/%s created on GitHub (private)" % (owner, name)
+    if st == 422:
+        errs = body.get("errors") if isinstance(body, dict) else None
+        msg = ""
+        if isinstance(errs, list) and errs:
+            msg = str(errs[0].get("message", ""))
+        if "already exists" in msg.lower():
+            return True, "repo %s/%s already exists on GitHub — reusing" % (
+                owner, name)
+        return False, "github repo create failed: %s" % (
+            msg or (body.get("message") if isinstance(body, dict) else "")
+            or "HTTP 422")
+    return False, "github repo create failed (HTTP %s): %s" % (
+        st, body.get("message", "") if isinstance(body, dict) else "")
 
 
 def eligibility_rules(doc, project):
