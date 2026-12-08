@@ -1,13 +1,22 @@
-"""Issue Radar: one-click registration + read-only crew discovery.
+"""Issue Radar: one-click registration + crew provisioning.
 
-The workbench's ONLY write into Issue Radar's territory is registering a
-project's repo in Issue Radar's ``config.json`` — a locked, additive,
-read-modify-write that mirrors Issue Radar's own ``add_connected_repo``
-row shape exactly. It never deletes, edits, or reorders
-any other row, never touches other top-level config keys, and is
-idempotent. Everything else in this module is read-only. Stdlib only.
+The workbench's writes into Issue Radar's territory are two — both locked,
+additive, idempotent and live-verified, and both mirror Issue Radar's own
+code so a record it writes is one Issue Radar accepts:
 
-Row shape (byte-for-byte Issue Radar's):
+  1. register     — append the project's repo to Issue Radar's config.json,
+     mirroring its add_connected_repo row shape. Never edits or reorders
+     any other row or top-level config key.
+  2. ensure_crew  — create ONE crew record under the repo's crew store,
+     mirroring its create_crew (schema 1, its lock files, its c_<8hex> id
+     mint, its name-uniqueness rule). Never edits or removes an existing crew.
+
+Issue Radar discovers crews by walking its connected repos and reading each
+one's crews dir, so a repo connected + a crew record present is exactly what
+makes it pick up issues (on the crew's idle clock). Everything else in this
+module is read-only. Stdlib only — it never imports Issue Radar's backend.
+
+Repo row shape (byte-for-byte Issue Radar's):
     {"owner", "repo", "provider": "github", "host": "github.com",
      "enabled": true, "permissions": {admin, maintain, push, pull, triage} | null}
 """
@@ -323,4 +332,323 @@ def list_crews(owner, repo):
             "enabled": rec.get("enabled", True),
             "max_open": rec.get("max_open"),
         })
+    return out
+
+
+# --- crew provisioning (mirrors Issue Radar's create_crew) ----------------------
+#
+# The workbench's one write into a repo's crew store is creating ONE crew
+# record so Issue Radar has something to run on that repo. It mirrors
+# Issue Radar's own crew_store_records.create_crew in shape: same schema,
+# same default fields, the same lock files taken in the same order (the
+# repo's _create.lock, then the data-home crew-id-mint.lock inside it), the
+# same c_<8hex> id mint, the same name-uniqueness rule. It never edits or
+# removes an existing crew. Stdlib only — it does not import Issue Radar's
+# backend.
+
+#: crew_store_records.CREW_SCHEMA — the workbench writes schema-1 records.
+CREW_SCHEMA = 1
+
+#: crew_store_records._DEFAULT_CREW — the fields a fresh crew carries.
+#: Issue Radar's reader back-fills any that are missing, but writing them
+#: keeps the record whole and self-describing.
+_CREW_DEFAULTS = {
+    "labels": [],
+    "auto_resolve_conflicts": True,
+    "auto_merge": True,
+    "unattended": True,
+    "max_open": 3,
+    "agent": "kirocrew",
+    "model": "",
+    "triage_model": "",
+    "model_held": False,
+    "extra_prompt": "",
+    "worktree_root": "",
+    "enabled": True,
+    "paused_reason": "",
+}
+
+#: crew_store_records.NAME_POOL — galaxy names Issue Radar suggests. An
+#: auto-picked crew name is drawn from this pool (first unused), so a
+#: workbench-created crew reads like one created inside Issue Radar.
+_CREW_NAME_POOL = (
+    "Andromeda", "Bode", "Butterfly", "Carina", "Cigar", "Cocoon", "Draco",
+    "Fireworks", "Fornax", "Grus", "Hoag", "Leo", "Mayall", "Medusa",
+    "Pinwheel", "Porpoise", "Sculptor", "Sombrero", "Spindle", "Tadpole",
+    "Triangulum", "Tucana", "Ursa", "Whirlpool",
+)
+
+_MINT_TRIES = 8  # crew_store_records._CREW_ID_MINT_TRIES
+
+
+class _file_lock:
+    """Exclusive advisory lock on ONE file, stdlib-only (msvcrt on Windows,
+    fcntl elsewhere), bounded retry then an honest error — never an indefinite
+    hang. Mirrors Issue Radar's platform_compat.file_lock discipline without
+    importing it. Nestable: a caller takes the repo lock, then the mint lock
+    inside it (Issue Radar's order), as two independent instances."""
+
+    def __init__(self, path, timeout=_LOCK_TIMEOUT):
+        self.path = path
+        self.timeout = timeout
+        self._fd = None
+
+    def __enter__(self):
+        parent = os.path.dirname(self.path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        try:
+            self._fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        except OSError as e:
+            raise LockTimeout("cannot open lock %s: %s" % (self.path, e))
+        deadline = time.time() + self.timeout
+        while True:
+            try:
+                self._lock_once()
+                return self
+            except OSError:
+                if time.time() >= deadline:
+                    os.close(self._fd)
+                    self._fd = None
+                    raise LockTimeout(
+                        "another crew write holds %s — try again in a moment"
+                        % os.path.basename(self.path))
+                time.sleep(0.05)
+
+    def _lock_once(self):
+        os.lseek(self._fd, 0, os.SEEK_SET)  # lock byte 0, as Radar does
+        try:
+            import msvcrt  # Windows
+            msvcrt.locking(self._fd, msvcrt.LK_NBLCK, 1)
+        except ImportError:
+            import fcntl
+            fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def __exit__(self, *exc):
+        if self._fd is None:
+            return False
+        try:
+            try:
+                import msvcrt
+                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
+            except ImportError:
+                import fcntl
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        finally:
+            os.close(self._fd)
+            self._fd = None
+
+
+def _crews_dir(owner, repo):
+    """<data>/repos/<owner>/<repo>/crews — crew_store_records.crews_dir's
+    layout (the location itself; this does not create it)."""
+    return os.path.join(radar_data_dir(), "repos", owner, repo, "crews")
+
+
+def _create_lock_path(owner, repo):
+    """The ONE repo-wide lock every crew-record write takes
+    (crew_store_records._records_lock_path)."""
+    return os.path.join(_crews_dir(owner, repo), "_create.lock")
+
+
+def _mint_lock_path():
+    """The data-home-wide lock around minting a crew id
+    (crew_store_records._mint_lock)."""
+    return os.path.join(radar_data_dir(), "crew-id-mint.lock")
+
+
+def _now_iso():
+    """UTC microsecond timestamp with a Z suffix — Issue Radar's
+    store._now_iso shape, so a workbench-created crew sorts like a native
+    one. Lazy import: this module stays import-cheap."""
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat(
+        timespec="microseconds").replace("+00:00", "Z")
+
+
+def _atomic_write_json(path, obj):
+    """Atomic replace — same shape as Issue Radar's atomic_write: utf-8,
+    indent=2, no trailing newline."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=parent or ".", prefix="crew-",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(obj, indent=2))
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _read_crew_names(owner, repo):
+    """The names already held in the repo (retired included — Issue Radar's
+    taken_names rule). Tolerant: unreadable/malformed files are skipped."""
+    base = _crews_dir(owner, repo)
+    taken = set()
+    if not os.path.isdir(base):
+        return taken
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return taken
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        cid = name[:-len(".json")]
+        if not CREW_ID_RE.match(cid):
+            continue
+        try:
+            with open(os.path.join(base, name), "r",
+                      encoding="utf-8-sig") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict):
+            taken.add(str(rec.get("name") or ""))
+    return taken
+
+
+def _crew_id_taken(crew_id):
+    """Whether any repo's crew record holds crew_id — crew_store_records.
+    _crew_id_in_use's glob over the data home. (Its crew-log slot check is
+    Issue Radar's own and is not reachable from here; the record glob is the
+    real collision guard, and a 32-bit random id makes a clash improbable
+    regardless.)"""
+    import glob as _glob
+    root = radar_data_dir()
+    for pat in (
+        os.path.join(root, "repos", "*", "*", "crews", crew_id + ".json"),
+        os.path.join(root, "@providers", "*", "*", "repos", "*", "*",
+                     "crews", crew_id + ".json"),
+    ):
+        if _glob.glob(pat):
+            return True
+    return False
+
+
+def _mint_crew_id():
+    """c_ + 8 hex, unused across this data home (crew_store_records.
+    _mint_crew_id). Called under the mint lock."""
+    import secrets
+    for _ in range(_MINT_TRIES):
+        cid = "c_" + secrets.token_hex(4)
+        if not _crew_id_taken(cid):
+            return cid
+    raise ValueError("could not mint an unused crew id")
+
+
+def _pick_crew_name(taken):
+    """The first unused pool name (crew_store_records.suggest_names' first
+    pass). Raises honestly if the pool is spent — a repo will not carry 24
+    crews."""
+    for n in _CREW_NAME_POOL:
+        if n not in taken:
+            return n
+    raise ValueError("Issue Radar's crew-name pool is exhausted for this "
+                     "repo — set a crew name on the project (radar.crew)")
+
+
+def create_crew(owner, repo, name=None):
+    """Create ONE crew for owner/repo in Issue Radar's crew store, mirroring
+    Issue Radar's create_crew: locked (repo _create.lock, then the data-home
+    mint lock, in that order), name-unique, c_<8hex> id, schema-1 record,
+    live-verified after the write. Raises ValueError with a human note on
+    refusal. Never touches an existing crew. ``doc`` is unused (kept for
+    signature parity with register); this function never touches the store."""
+    owner = (owner or "").strip()
+    repo = (repo or "").strip()
+    if not owner or not repo:
+        raise ValueError("owner and repo are required — set the project's "
+                         "GitHub owner/repo first (Overview → Update)")
+    name = (name or "").strip()
+    cid = None
+    try:
+        with _file_lock(_create_lock_path(owner, repo)):
+            with _file_lock(_mint_lock_path()):
+                taken = _read_crew_names(owner, repo)
+                if not name:
+                    name = _pick_crew_name(taken)
+                if name in taken:
+                    raise ValueError("a crew named %r already exists in this "
+                                     "repo — pick another name" % name)
+                cid = _mint_crew_id()
+                record = dict(_CREW_DEFAULTS)
+                record.update({
+                    "schema": CREW_SCHEMA,
+                    "id": cid,
+                    "name": name,
+                    "avatar_seed": name,
+                    "avatar_variant": None,
+                    "slot_key": "crew-%s" % cid,
+                    "created_at": _now_iso(),
+                    "retired_at": None,
+                })
+                _atomic_write_json(
+                    os.path.join(_crews_dir(owner, repo), cid + ".json"),
+                    record)
+    except LockTimeout as e:
+        raise ValueError(str(e))
+    # live verify: re-read what we just wrote (outside the lock — the write
+    # is atomic)
+    back = None
+    if cid:
+        try:
+            with open(os.path.join(_crews_dir(owner, repo), cid + ".json"),
+                      "r", encoding="utf-8-sig") as f:
+                back = json.load(f)
+        except (OSError, ValueError):
+            back = None
+    if not isinstance(back, dict) or back.get("id") != cid:
+        raise ValueError("wrote crew %s to Issue Radar's store but the "
+                         "re-read does not show it — check Issue Radar's "
+                         "data dir" % cid)
+    return {"ok": True, "owner": owner, "repo": repo, "id": cid,
+            "name": name, "verified": True,
+            "note": "crew %r is in Issue Radar for %s/%s — it picks up "
+                    "issues on its idle clock" % (name, owner, repo)}
+
+
+def ensure_crew(owner, repo, preferred_name=""):
+    """Ensure owner/repo has a crew Issue Radar can run. Idempotent:
+    - preferred_name matches an existing crew -> reuse it
+    - crews already exist and no preferred_name -> reuse the first
+    - otherwise create one (preferred_name, else an unused pool name)
+    Returns {"ok", "owner", "repo", "id", "name", "action", "verified",
+    "note"} with action "created" or "already". Raises ValueError on
+    refusal. Never removes or edits an existing crew."""
+    owner = (owner or "").strip()
+    repo = (repo or "").strip()
+    preferred_name = (preferred_name or "").strip()
+    if not owner or not repo:
+        raise ValueError("owner and repo are required — set the project's "
+                         "GitHub owner/repo first (Overview → Update)")
+    existing = list_crews(owner, repo)
+    if preferred_name:
+        for c in existing:
+            if (c.get("name") or "") == preferred_name:
+                return {"ok": True, "owner": owner, "repo": repo,
+                        "id": c.get("id"), "name": c.get("name"),
+                        "action": "already", "verified": True,
+                        "note": "crew %r already runs on %s/%s"
+                                % (preferred_name, owner, repo)}
+        out = create_crew(owner, repo, preferred_name)
+        out["action"] = "created"
+        return out
+    if existing:
+        c = existing[0]
+        return {"ok": True, "owner": owner, "repo": repo,
+                "id": c.get("id"), "name": c.get("name") or "",
+                "action": "already", "verified": True,
+                "note": "a crew (%s) already runs on %s/%s"
+                        % (c.get("name") or "unnamed", owner, repo)}
+    out = create_crew(owner, repo, None)
+    out["action"] = "created"
     return out

@@ -343,30 +343,47 @@ def _route(method, path, body=None):
         return 200, provision.status_detail(_STORE.load(), proj, _DATA_DIR,
                                             connected)
     if p.startswith("/projects/") and p.endswith("/radar/register") and m == "POST":
-        # the one-click "hey it's in issue radar now": locked, additive
-        # read-modify-write of Issue Radar's config.json under its own
-        # config lock (radar.register). The workbench
-        # store lock is NOT held across the write (network + radar lock);
-        # only the resulting flag update rides in the store.
+        # the one-click "hey it's in issue radar now AND a crew will work
+        # it": a locked, additive read-modify-write of Issue Radar's
+        # config.json under its own config lock (radar.register), then ONE
+        # crew record under the repo's crew store (radar.ensure_crew,
+        # mirroring Issue Radar's create_crew). The repo row connects it;
+        # the crew is what makes Issue Radar pick up issues for it. The
+        # workbench store lock is NOT held across either write (network +
+        # radar locks); only the resulting flag updates ride in the store.
         pid = p[len("/projects/"):-len("/radar/register")]
         doc = _STORE.load()
         proj = doc["projects"].get(pid)
         if not proj:
             return 404, {"error": "no such project: %s" % pid}
         repo = proj.get("repo") or {}
+        owner, name = repo.get("owner"), repo.get("repo")
         try:
-            out = radar.register(doc, repo.get("owner"), repo.get("repo"))
+            out = radar.register(doc, owner, name)
         except ValueError as e:
             return 400, {"error": str(e)}
+        # stand up a crew for the repo so Issue Radar picks up issues for
+        # it. A crew failure is reported, not fatal: the repo is connected.
+        preferred = ((proj.get("radar") or {}).get("crew") or "").strip()
+        crew, crew_error = None, None
+        try:
+            crew = radar.ensure_crew(owner, name, preferred)
+        except ValueError as e:
+            crew_error = str(e)
+        crew_name = (crew or {}).get("name") or None
 
         def mut(d):
             p2 = d["projects"].get(pid)
             if p2:
                 r = p2.setdefault("radar", {})
                 r["registered"] = True
+                if crew_name:
+                    r["crew"] = crew_name
                 p2["updated"] = time.strftime(
                     "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _STORE.save(mut)
+        out["crew"] = crew
+        out["crew_error"] = crew_error
         return 200, out
     if p.startswith("/projects/") and p.endswith("/console") and m == "GET":
         # the one-page project console: everything the console shows, in

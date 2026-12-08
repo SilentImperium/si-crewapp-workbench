@@ -1245,7 +1245,10 @@ function radarCard(pid, c) {
       // the re-fetch re-reads the registry, so the pill turns green only
       // if the write actually stuck
       render();
-      banner(out.note || ("registered " + out.owner + "/" + out.repo), "ok");
+      const parts = [out.note || ("registered " + out.owner + "/" + out.repo)];
+      if (out.crew && out.crew.note) parts.push(out.crew.note);
+      if (out.crew_error) parts.push(out.crew_error);
+      banner(parts.join(" · "), out.crew_error ? "warn" : "ok");
     } catch (e) { banner(e.message); regBtn.disabled = false; }
   };
   return h("div", { class: "card" },
@@ -1284,8 +1287,10 @@ function radarCard(pid, c) {
           + ((repo.owner || "?") + "/" + (repo.repo || "?")) + " yet"),
     h("div", { class: "btnrow" }, regBtn),
     h("span", { class: "hint" },
-      "one click: additive, locked write into Issue Radar's own "
-      + "config.json under its own lock — never touches other rows"));
+      "one click: registers the repo in Issue Radar's config.json "
+      + "(additive, locked under its own lock — never touches other rows) "
+      + "and stands up one crew for it, so Issue Radar picks up issues on "
+      + "the crew's idle clock"));
 }
 
 /** Repo & git facts, straight from the folder on disk (read-only). */

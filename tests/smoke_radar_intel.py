@@ -99,6 +99,31 @@ try:
     st, proj = api.dispatch("GET", "/projects/radar-proj")
     check("register: project record flagged",
           st == 200 and proj["radar"]["registered"] is True, str(proj)[:200])
+    # register ALSO stands up ONE crew for the repo — the thing that makes
+    # Issue Radar pick up issues. First unused pool name, c_<8hex> id.
+    crew = out.get("crew") or {}
+    check("register: stands up a crew (pool name, c_<8hex> id)",
+          crew.get("ok") is True and crew.get("action") == "created"
+          and crew.get("name") == "Andromeda"
+          and bool(radar.CREW_ID_RE.match(crew.get("id") or "")),
+          str(crew)[:200])
+    crew_file = os.path.join(RADAR_DATA, "repos", "acme", "widget",
+                             "crews", (crew.get("id") or "") + ".json")
+    rec = None
+    if os.path.isfile(crew_file):
+        with open(crew_file, "r", encoding="utf-8") as f:
+            rec = json.load(f)
+    check("register: crew record is Issue Radar's schema-1 shape",
+          isinstance(rec, dict) and rec.get("schema") == 1
+          and rec.get("id") == crew.get("id")
+          and rec.get("name") == "Andromeda"
+          and rec.get("slot_key") == "crew-" + (crew.get("id") or "")
+          and rec.get("agent") == "kirocrew" and rec.get("enabled") is True
+          and rec.get("retired_at") is None
+          and str(rec.get("created_at", "")).endswith("Z"), str(rec)[:200])
+    st, proj = api.dispatch("GET", "/projects/radar-proj")
+    check("register: store radar.crew records the crew name",
+          st == 200 and proj["radar"]["crew"] == "Andromeda", str(proj)[:200])
 
     # --- 2. idempotent: second register changes nothing ---------------------
     before = read_cfg_bytes()
@@ -106,6 +131,10 @@ try:
     check("register: idempotent (already-connected)",
           st == 200 and out.get("action") == "already-connected"
           and read_cfg_bytes() == before, str(out)[:200])
+    check("register: idempotent reuses the crew (no second record)",
+          (out.get("crew") or {}).get("action") == "already"
+          and len(radar.list_crews("acme", "widget")) == 1,
+          str(out.get("crew"))[:200])
 
     # --- 3. re-enable a disabled row (that row only) -------------------------
     write_cfg({"repos": [OTHER_ROW, OTHER_ROW_2]})
@@ -173,6 +202,7 @@ try:
 
     # --- 6. read-only crew discovery ------------------------------------------
     crews = os.path.join(RADAR_DATA, "repos", "acme", "widget", "crews")
+    shutil.rmtree(crews, ignore_errors=True)  # start clean: register made one
     os.makedirs(crews, exist_ok=True)
     with open(os.path.join(crews, "c_00000001.json"), "w",
               encoding="utf-8") as f:
@@ -189,6 +219,47 @@ try:
           and found[0]["name"] == "Ops Crew", str(found))
     check("crews: absent app -> []", radar.list_crews("nobody", "nothing")
           == [] and radar.list_crews("", "") == [])
+
+    # --- 6b. crew provisioning: ensure_crew / create_crew ---------------------
+    # a separate repo so pool/name state is clean and independent of section 1
+    c1 = radar.create_crew("acme", "crewproj", None)
+    check("create_crew: ok + c_<8hex> id + a pool name",
+          c1.get("ok") is True and c1.get("verified") is True
+          and bool(radar.CREW_ID_RE.match(c1.get("id") or ""))
+          and c1.get("name") in radar._CREW_NAME_POOL, str(c1)[:200])
+    found = radar.list_crews("acme", "crewproj")
+    check("create_crew: record readable by list_crews",
+          len(found) == 1 and found[0]["id"] == c1["id"]
+          and found[0]["name"] == c1["name"], str(found))
+    # ensure_crew is idempotent: no preferred name -> reuse the first crew
+    c2 = radar.ensure_crew("acme", "crewproj", "")
+    check("ensure_crew: reuses the existing crew (no new record)",
+          c2.get("action") == "already" and c2.get("id") == c1["id"]
+          and len(radar.list_crews("acme", "crewproj")) == 1, str(c2)[:200])
+    # a preferred name that matches an existing crew -> reuse it
+    c3 = radar.ensure_crew("acme", "crewproj", c1["name"])
+    check("ensure_crew: preferred name matches -> already",
+          c3.get("action") == "already" and c3.get("id") == c1["id"],
+          str(c3)[:200])
+    # a fresh preferred name -> create that named crew
+    c4 = radar.ensure_crew("acme", "crewproj", "Nebula")
+    check("ensure_crew: fresh preferred name -> created with that name",
+          c4.get("action") == "created" and c4.get("name") == "Nebula"
+          and len(radar.list_crews("acme", "crewproj")) == 2, str(c4)[:200])
+    # name uniqueness (Issue Radar's taken_names rule): a taken name refuses
+    try:
+        radar.create_crew("acme", "crewproj", "Nebula")
+        check("create_crew: taken name -> ValueError", False)
+    except ValueError as e:
+        check("create_crew: taken name -> ValueError",
+              "already exists" in str(e), str(e))
+    # missing owner/repo refuses honestly
+    try:
+        radar.ensure_crew("", "")
+        check("ensure_crew: missing owner/repo -> ValueError", False)
+    except ValueError as e:
+        check("ensure_crew: missing owner/repo -> ValueError",
+              "owner and repo are required" in str(e), str(e))
 
     # --- 7. console route: one fetch, everything on the page ------------------
     # re-establish the connected row (sections 3-5 rewrote the config)
