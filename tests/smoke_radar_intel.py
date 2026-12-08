@@ -286,27 +286,27 @@ try:
     check("retired: ensure_crew reuses the live crew, not the retired",
           c5.get("action") == "already" and c5.get("id") != c1["id"],
           str(c5)[:200])
-    # a preferred name held only by a RETIRED crew refuses honestly — the
-    # name is still taken (Radar's taken_names rule includes retired crews)
-    try:
-        radar.ensure_crew("acme", "crewproj", c1["name"])
-        check("retired: preferred name held by retired crew -> ValueError",
-              False)
-    except ValueError as e:
-        check("retired: preferred name held by retired crew -> ValueError",
-              "already exists" in str(e), str(e))
-    # retire the last live crew -> a re-run stands a FRESH one up (the exact
-    # user case: retire everything, re-run, expect a working crew again)
+    # a preferred name held only by a RETIRED crew -> the one-click still
+    # stands a crew up: the name is still taken (Radar's taken_names rule
+    # includes retired crews), so it falls back to the next unused pool name
+    c5b = radar.ensure_crew("acme", "crewproj", c1["name"])
+    check("retired: preferred held by retired crew -> fresh pool name",
+          c5b.get("action") == "created" and c5b.get("name") != c1["name"]
+          and c5b.get("name") in radar._CREW_NAME_POOL
+          and c5b.get("id") not in (c1["id"], c4["id"]), str(c5b)[:200])
+    # retire everything -> a re-run stands a FRESH one up (the exact user
+    # case: retire all, re-run, expect a working crew again)
+    retire(c5b["id"])
     retire(c4["id"])
-    check("retired: all retired -> live list empty, count 2",
+    check("retired: all retired -> live list empty, count 3",
           radar.list_crews("acme", "crewproj") == []
-          and radar.retired_crew_count("acme", "crewproj") == 2)
+          and radar.retired_crew_count("acme", "crewproj") == 3)
     c6 = radar.ensure_crew("acme", "crewproj", "")
     check("retired: re-run after retiring all creates a fresh crew",
-          c6.get("action") == "created" and c6.get("id") != c1["id"]
-          and c6.get("id") != c4["id"] and c6.get("name") not in
-          (c1["name"], c4["name"]) and c6.get("name") in
-          radar._CREW_NAME_POOL, str(c6)[:200])
+          c6.get("action") == "created" and c6.get("id") not in
+          (c1["id"], c4["id"], c5b["id"]) and c6.get("name") not in
+          (c1["name"], c4["name"], c5b["name"]) and
+          c6.get("name") in radar._CREW_NAME_POOL, str(c6)[:200])
 
     # --- 7. console route: one fetch, everything on the page ------------------
     # re-establish the connected row (sections 3-5 rewrote the config)

@@ -644,11 +644,14 @@ def ensure_crew(owner, repo, preferred_name=""):
     - live crews already exist and no preferred_name -> reuse the first
     - otherwise create one (preferred_name, else an unused pool name)
     Retired crews are never reused: a retired crew does not work issues, so
-    a repo whose crews were all retired gets a fresh one on the next run —
-    its next unused pool name (retired records still hold names, as in
-    Radar). Returns {"ok", "owner", "repo", "id", "name", "action",
-    "verified", "note"} with action "created" or "already". Raises
-    ValueError on refusal. Never removes or edits an existing crew."""
+    a repo whose crews were all retired gets a fresh one on the next run.
+    A preferred name held only by retired records falls back to the next
+    unused pool name — the name is still taken (Radar's taken_names rule
+    includes retired crews), but the one-click contract is "stand up one
+    crew", not "use that exact name". Returns {"ok", "owner", "repo", "id",
+    "name", "action", "verified", "note"} with action "created" or
+    "already". Raises ValueError on refusal. Never removes or edits an
+    existing crew."""
     owner = (owner or "").strip()
     repo = (repo or "").strip()
     preferred_name = (preferred_name or "").strip()
@@ -664,7 +667,14 @@ def ensure_crew(owner, repo, preferred_name=""):
                         "action": "already", "verified": True,
                         "note": "crew %r already runs on %s/%s"
                                 % (preferred_name, owner, repo)}
-        out = create_crew(owner, repo, preferred_name)
+        # not live. The preferred name may still be HELD by a retired
+        # record — Radar's taken_names rule includes retired crews. Fall
+        # back to the next unused pool name instead of refusing: the
+        # one-click contract is "stand up one crew", not "use that name".
+        name = preferred_name
+        if name in _read_crew_names(owner, repo):
+            name = None
+        out = create_crew(owner, repo, name)
         out["action"] = "created"
         return out
     if existing:
