@@ -22,7 +22,7 @@ DEFAULT_DOC = {
     },
     "projects": {},
     "workflow_runs": {},
-    "library": {"items": {}, "loadouts": {}, "snapshots": []},
+    "library": {"items": {}, "loadouts": {}},
     "chat": {"messages": []},   # foreman conversation (OpenAI message shape)
     "oauth": {},
 }

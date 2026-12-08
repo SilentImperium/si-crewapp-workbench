@@ -25,6 +25,7 @@ try {
 let scrollMemoTimer = null;
 const state = {
   tab: "projects", project: null, subtab: "overview",
+  libtab: "items",              // library sub-tab: "items" | "loadouts"
   projForm: null,            // null | "new" | "import" — form sub-view
   projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
   projFilter: "all", projSort: "updated", projQuery: "",
@@ -1485,12 +1486,32 @@ function workflowView() {
 }
 
 // --- library (WS2) -------------------------------------------------------------
+// The library is a created project of its own: items and loadouts are
+// versioned in a git repo (committed + pushed on every change) — no
+// snapshots. Top-level sub-tabs: items · loadouts.
 function libraryTab() {
-  const items = h("div", { class: "card" }, loading("items"));
-  const loadouts = h("div", { class: "card" }, loading("loadouts"));
-  const snaps = h("div", { class: "card" }, loading("snapshots"));
+  const repoBar = h("div", { class: "card" }, loading("library repo"));
+  api("/library/repo")
+    .then((r) => repoBar.replaceChildren(libraryRepoCard(r)))
+    .catch((e) => repoBar.replaceChildren(errBox(e.message)));
+
+  return h("div", {},
+    h("div", { class: "subbar" },
+      ["items", "loadouts"].map((s) =>
+        h("button", {
+          class: "tab" + (state.libtab === s ? " on" : ""),
+          type: "button",
+          "aria-pressed": String(state.libtab === s),
+          onclick: () => { state.libtab = s; render(); },
+        }, s))),
+    repoBar,
+    state.libtab === "loadouts" ? libraryLoadouts() : libraryItems());
+}
+
+function libraryItems() {
+  const box = h("div", { class: "card" }, loading("items"));
   api("/library/items")
-    .then((its) => items.replaceChildren(
+    .then((its) => box.replaceChildren(
       h("h3", {}, "Items (" + its.length + ")"),
       its.length ? h("div", { class: "tblwrap" },
         h("table", {},
@@ -1505,9 +1526,14 @@ function libraryTab() {
       h("p", { class: "muted" },
         "add/edit items via the API or MCP (library.items.add / .edit) — " +
         "six types: rules · skills · agents · mcp · prompts · hooks")))
-    .catch((e) => items.replaceChildren(errBox(e.message)));
+    .catch((e) => box.replaceChildren(errBox(e.message)));
+  return box;
+}
+
+function libraryLoadouts() {
+  const box = h("div", { class: "card" }, loading("loadouts"));
   api("/loadouts")
-    .then((los) => loadouts.replaceChildren(
+    .then((los) => box.replaceChildren(
       h("h3", {}, "Loadouts (" + los.length + ")"),
       ...(los.length ? los.map((lo) => h("div", { class: "card", style: "margin: 6px 0" },
         h("strong", {}, lo.id + " — " + (lo.name || "")),
@@ -1519,22 +1545,85 @@ function libraryTab() {
         : [emptyBox("no loadouts yet")]),
       h("p", { class: "muted" },
         "assign a loadout to a project via POST /loadouts/<id>/assign")))
-    .catch((e) => loadouts.replaceChildren(errBox(e.message)));
-  api("/library/snapshots")
-    .then((ss) => snaps.replaceChildren(
-      h("h3", {}, "Snapshots (" + ss.length + ")"),
-      ss.length ? h("div", { class: "tblwrap" },
-        h("table", {},
-          h("tr", {}, h("th", { scope: "col" }, "ts"), h("th", { scope: "col" }, "kind"),
-            h("th", { scope: "col" }, "note")),
-          ss.slice(-20).reverse().map((s) => h("tr", {},
-            h("td", { class: "muted" }, shortTs(s.ts)), h("td", {}, s.kind),
-            h("td", { class: "muted" }, s.note || "")))))
-        : emptyBox("none yet"),
+    .catch((e) => box.replaceChildren(errBox(e.message)));
+  return box;
+}
+
+/** The library-repo card: create it (when missing) or show its git state.
+ * Creating wires a GitHub repo + the local clone under the app data dir;
+ * from then on every library change is committed + pushed automatically. */
+function libraryRepoCard(r) {
+  if (!r.configured) {
+    const owner = h("input", {
+      type: "text", "aria-label": "GitHub owner",
+      placeholder: "owner (default: Settings → GitHub)",
+    });
+    const name = h("input", {
+      type: "text", "aria-label": "repo name",
+      placeholder: r.default_repo || "si-workbench-library",
+    });
+    const out = h("div", {});
+    const btn = h("button", { type: "button" }, "Create library repo");
+    btn.onclick = async () => {
+      btn.disabled = true;
+      out.replaceChildren(h("span", { class: "muted" }, "creating…"));
+      try {
+        const rep = await api("/library/repo", {
+          method: "POST",
+          body: { owner: owner.value.trim(), repo: name.value.trim() },
+        });
+        if (rep.ok === false) {
+          out.replaceChildren(errBox(rep.note || "create failed"));
+          btn.disabled = false;
+          return;
+        }
+        banner("library repo ready" + (rep.note ? " — " + rep.note : ""), "ok");
+        render();
+      } catch (e) {
+        out.replaceChildren(errBox(e.message));
+        btn.disabled = false;
+      }
+    };
+    return h("div", {},
+      h("strong", {}, "Library repo — not created yet"),
       h("p", { class: "muted" },
-        "restore via POST /library/restore {ts} (cap 50)")))
-    .catch((e) => snaps.replaceChildren(errBox(e.message)));
-  return h("div", {}, items, loadouts, snaps);
+        "The library is versioned as a real git project: create it and every "
+        + "item/loadout change is committed + pushed to GitHub instead of "
+        + "being snapshotted."),
+      h("div", { class: "btnrow" }, owner, name, btn),
+      out);
+  }
+  const ls = r.last_sync || {};
+  const syncLine = ls.ts
+    ? "last sync " + shortTs(ls.ts) + ": "
+      + (ls.commit ? "commit " + ls.commit + ", " : "")
+      + (ls.pushed ? "pushed" : "not pushed"
+         + (ls.note ? " (" + ls.note + ")" : ""))
+    : "no sync yet";
+  const syncBtn = h("button", { class: "ghost", type: "button" }, "Sync now");
+  syncBtn.onclick = async () => {
+    syncBtn.disabled = true;
+    try {
+      const rep = await api("/library/repo/sync", { method: "POST", body: {} });
+      banner(rep.configured === false ? "library repo not created yet"
+        : rep.pushed ? "synced + pushed"
+          : "committed" + (rep.note ? " — " + rep.note : ""),
+        rep.pushed ? "ok" : "warn");
+      render();
+    } catch (e) {
+      banner(e.message);
+      syncBtn.disabled = false;
+    }
+  };
+  return h("div", {},
+    h("strong", {}, "Library repo — " + r.owner + "/" + r.repo + " "),
+    h("span", { class: "chip green" }, "git"),
+    h("p", { class: "muted" },
+      h("a", { href: r.url, target: "_blank", rel: "noopener" }, r.url),
+      " · local: ", r.local,
+      r.is_git ? "" : " · ⚠ the local folder isn't a git repo anymore"),
+    h("p", { class: "muted" }, r.head ? r.head + " · " : "", syncLine),
+    h("div", { class: "btnrow" }, syncBtn));
 }
 
 // --- foreman side panel ------------------------------------------------------

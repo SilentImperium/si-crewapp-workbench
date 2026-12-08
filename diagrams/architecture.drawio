@@ -53,7 +53,7 @@
         <mxCell id="bRadarVerify" value="Radar live-verify — reads Issue Radar's registry from disk&#10;on every view; read-only · Radar-off-tolerant: amber, never red" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="352" width="480" height="52" as="geometry" />
         </mxCell>
-        <mxCell id="bLibrary" value="Library — rules · skills · agents · MCP · prompts · hooks&#10;+ loadouts + snapshots" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="bLibrary" value="Library — rules · skills · agents · MCP · prompts · hooks&#10;+ loadouts + git repo versioning (commit + push)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="484" width="480" height="52" as="geometry" />
         </mxCell>
         <mxCell id="bEmitters" value="Emitters: kiro · claude-code · opencode · codex · roo · universal (AGENTS.md + skills)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">

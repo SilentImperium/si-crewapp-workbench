@@ -13,7 +13,7 @@ lives in Kiro Crew (Issue Radar), not in the workbench.
   "settings":  { /* §6 */ },
   "projects":  { "<pid>": { /* §3 */ } },
   "workflow_runs": { "<run id>": { /* durable DAG runs, backend/workflow.py */ } },
-  "library":   { "items": {}, "loadouts": {}, "snapshots": [] },  // §2
+  "library":   { "items": {}, "loadouts": {}, "repo": { /* §2.3 */ } },  // §2
   "chat":      { "messages": [] },   // foreman conversation (OpenAI message shape)
   "oauth":     { /* transient PKCE pending state, cleared on completion */ }
 }
@@ -26,7 +26,9 @@ why `backend/github.py` takes the document, not the store, and why the
 radar live-check reads Issue Radar's file from disk directly).
 
 Old stores may carry orphaned `beads` / `settings.ledger` / `settings.bridge`
-/ `settings.gateway` keys; a one-time migration on startup drops them.
+/ `settings.gateway` keys; a one-time migration on startup drops them. Old
+stores also carry `library.snapshots`; the same migration drops them — the
+library is versioned by git now (§2.3).
 
 ## 2. Library (six canonical types)
 
@@ -78,24 +80,34 @@ Excludes always win. Empty `includes` = empty loadout (not "everything").
 
 A project references a loadout by `{ "ref": "<loadout id>", "profile": "default" }`.
 
-### 2.3 Snapshots
+### 2.3 Library repo (git versioning)
+
+The library is a created project of its own: a real git repo with its own
+GitHub remote, so every change is versioned by **git commit + push** — the
+old snapshots are gone.
 
 ```jsonc
+// doc.library.repo — absent until the library repo is created
 {
-  "ts": "2026-12-07T12:00:00Z",
-  "kind": "change" | "restore",
-  "note": "optional",
-  "items":    { /* full item map at that moment */ },
-  "loadouts": { /* full loadout map at that moment */ }
+  "owner": "acme",
+  "repo": "si-workbench-library",
+  "baseline": "main",
+  "created": "2026-12-08T12:00:00Z",
+  "last_sync": { "ts": "…", "commit": "abc1234", "pushed": true, "note": null }
 }
 ```
 
-- v1: **full snapshot on every library change** (libraries are small; the
-  diff/restore UX works by comparing two full snapshots). Kept in
-  `library.snapshots` (bounded to the most recent 50; older ones pruned).
-- Restore = apply a snapshot's maps over the live library, then snapshot
-  again with `kind: "restore"`.
-- No git-pinning in v1; the `version` field on items leaves room for it.
+- Local clone lives at `library-repo/` under the app data dir; layout:
+  `items/<slug>.json` + `loadouts/<slug>.json` (one file per record) +
+  `README.md`. Deleted items/loadouts are pruned from the clone.
+- Routes: `GET /library/repo` (status), `POST /library/repo` (create: GitHub
+  repo via the stored token + local git + first commit + push),
+  `POST /library/repo/sync` (manual re-sync). MCP: `library.repo.*`.
+- Every item/loadout mutation triggers a sync automatically. Sync is
+  best-effort and never fatal: a failed push (e.g. no git credentials) is
+  recorded in `last_sync.note`, the library change itself always succeeds.
+- Git conventions match the project pipeline (contracts.md §1):
+  non-interactive, never destructive, no force-push.
 
 ## 3. Project
 

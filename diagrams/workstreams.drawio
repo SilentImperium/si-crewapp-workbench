@@ -33,7 +33,7 @@
         <mxCell id="ws2a" value="canonical JSON model&#10;(stdlib constraint: no PyYAML)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="400" y="170" width="260" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="ws2b" value="loadouts + snapshots (versioning, no git-pin UX)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ws2b" value="loadouts + git-backed library repo (commit + push versioning)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="400" y="236" width="260" height="54" as="geometry" />
         </mxCell>
         <mxCell id="ws2c" value="emitter core: kiro · claude-code · opencode · codex · roo · universal —&#10;golden-test fixtures" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">

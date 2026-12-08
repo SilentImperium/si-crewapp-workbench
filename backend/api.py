@@ -16,6 +16,7 @@ import webbrowser
 import projects
 import github
 import library
+import libraryrepo
 import emitters
 import workflow
 import foreman
@@ -42,6 +43,11 @@ def init(data_dir):
 
     def mut(doc):
         library.seed(doc)
+        # snapshots-removal migration: the library is versioned by git now
+        # (libraryrepo.py) — drop the old snapshot list from existing stores.
+        lib = doc.get("library")
+        if isinstance(lib, dict):
+            lib.pop("snapshots", None)
         # beads-removal migration: the factory ledger is gone (issue
         # execution lives in Kiro Crew / Issue Radar). Drop its remnants
         # from old stores — orphaned keys are harmless but confusing.
@@ -587,21 +593,28 @@ def _route(method, path, body=None):
                      or "token poll failed (unexpected github response)"}
 
     # --- library (WS2) --------------------------------------------------------
+    # Every library change is versioned by git: libraryrepo.sync commits +
+    # pushes into the library's own repo (a no-op until it's created). It
+    # never raises, so a git problem can't break the mutation itself.
     if p == "/library/items" and m == "GET":
         return 200, library.list_items(_STORE,
                                        q.get("type", [""])[0] or None,
                                        q.get("tag", [""])[0] or None)
     if p == "/library/items" and m == "POST":
         try:
-            return 201, library.add_item(_STORE, body or {})
+            rec = library.add_item(_STORE, body or {})
         except (ValueError, KeyError) as e:
             return 400, {"error": str(e)}
+        libraryrepo.sync(_STORE, _DATA_DIR, "add %s" % rec.get("id"))
+        return 201, rec
     if p.startswith("/library/items/") and p.endswith("/edit") and m == "POST":
         iid = p[len("/library/items/"):-len("/edit")]
         try:
-            return 200, library.edit_item(_STORE, iid, body or {})
+            rec = library.edit_item(_STORE, iid, body or {})
         except (ValueError, KeyError) as e:
             return 400, {"error": str(e)}
+        libraryrepo.sync(_STORE, _DATA_DIR, "edit %s" % iid)
+        return 200, rec
     if p.startswith("/library/items/"):
         iid = p[len("/library/items/"):]
         doc = _STORE.load()
@@ -611,15 +624,27 @@ def _route(method, path, body=None):
             return 200, doc["library"]["items"][iid]
         if m == "DELETE":
             try:
-                return 200, library.delete_item(_STORE, iid)
+                out = library.delete_item(_STORE, iid)
             except (ValueError, KeyError) as e:
                 return 400, {"error": str(e)}
-    if p == "/library/snapshots" and m == "GET":
-        return 200, library.snapshots(_STORE)
-    if p == "/library/restore" and m == "POST":
+            libraryrepo.sync(_STORE, _DATA_DIR, "delete %s" % iid)
+            return 200, out
+
+    # --- library repo: the library as a created project (git-backed) ----------
+    if p == "/library/repo" and m == "GET":
+        return 200, libraryrepo.status(_STORE, _DATA_DIR)
+    if p == "/library/repo" and m == "POST":
+        b = body or {}
         try:
-            return 200, library.restore(_STORE, (body or {}).get("ts"))
-        except (ValueError, KeyError) as e:
+            return 200, libraryrepo.ensure(
+                _STORE, _DATA_DIR, b.get("owner"), b.get("repo"))
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    if p == "/library/repo/sync" and m == "POST":
+        try:
+            return 200, libraryrepo.sync(
+                _STORE, _DATA_DIR, (body or {}).get("note") or "manual sync")
+        except ValueError as e:
             return 400, {"error": str(e)}
 
     if p == "/loadouts" and m == "GET":
@@ -633,9 +658,11 @@ def _route(method, path, body=None):
         return 200, out
     if p == "/loadouts" and m == "POST":
         try:
-            return 201, library.create_loadout(_STORE, body or {})
+            rec = library.create_loadout(_STORE, body or {})
         except (ValueError, KeyError) as e:
             return 400, {"error": str(e)}
+        libraryrepo.sync(_STORE, _DATA_DIR, "create loadout %s" % rec.get("id"))
+        return 201, rec
     if p.startswith("/loadouts/"):
         lid = p[len("/loadouts/"):]
         doc = _STORE.load()
@@ -658,9 +685,11 @@ def _route(method, path, body=None):
             return 200, out
         if m == "POST":
             try:
-                return 200, library.update_loadout(_STORE, lid, body or {})
+                lo = library.update_loadout(_STORE, lid, body or {})
             except (ValueError, KeyError) as e:
                 return 400, {"error": str(e)}
+            libraryrepo.sync(_STORE, _DATA_DIR, "update loadout %s" % lid)
+            return 200, lo
 
     # --- generation (WS2) ------------------------------------------------------
     if p == "/generate/preview" and m == "POST":

@@ -56,6 +56,9 @@ TOOLS = {
     "library.loadouts.assign": ("POST",
                                 lambda a: "/loadouts/%s/assign" % a["id"],
                                 "raw"),
+    "library.repo.status": ("GET", "/library/repo", None),
+    "library.repo.create": ("POST", "/library/repo", "raw"),
+    "library.repo.sync": ("POST", "/library/repo/sync", "raw"),
     "library.generate.preview": ("POST", "/generate/preview", "raw"),
     "library.generate.run": ("POST", "/generate/run", "raw"),
 }
@@ -65,6 +68,7 @@ SCHEMA_HINTS = {
                         "repo": "str", "crew": "str", "radar": "bool"},
     "library.items.add": {"type": "rules|skills|agents|mcp|prompts|hooks",
                           "name": "str", "content": {"inline": "str"}},
+    "library.repo.create": {"owner": "str", "repo": "str"},
 }
 
 

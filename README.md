@@ -16,7 +16,8 @@ and [`docs/contracts.md`](docs/contracts.md) for external contracts.
 | `backend/projects.py` | project registry, import detection, setup pipeline, live Issue Radar verify |
 | `backend/store.py` | v1 single JSON store, atomic writes, swappable interface |
 | `backend/github.py` | GitHub API helpers: identity, repo ensure/state, token file |
-| `backend/library.py` | 6 item types, loadouts, locked filters, snapshots, seed (WS2) |
+| `backend/library.py` | 6 item types, loadouts, locked filters, seed (WS2) |
+| `backend/libraryrepo.py` | the library as a created project: git repo, commit + push versioning |
 | `backend/emitters.py` | kiro/claude-code/opencode/codex/roo/universal emitters + preview/run (WS2) |
 | `backend/mcp.py` | Foreman MCP: hand-rolled JSON-RPC 2.0 over NDJSON stdio (WS3) |
 | `backend/workflow.py` | durable DAG engine: trigger/llm/http/code/logic/human-approve (WS4) |

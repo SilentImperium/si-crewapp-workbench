@@ -31,6 +31,12 @@ the "no self-managed port" rule — it binds to loopback only.
   (422 "already exists" = success).
 - Repo state: `GET /repos/{o}/{r}` — "exists" / "missing" (only trustworthy
   with a token) / "unknown".
+- Library repo: the Library is a created project of its own — a private
+  GitHub repo (`si-workbench-library` by default) whose local clone is
+  committed + pushed on every library change (`backend/libraryrepo.py`).
+  Same ensure path as git-baseline; **push uses the operator's git
+  credentials**, not the API token (same contract as a project's
+  git-baseline push). A failed push is recorded, never fatal.
 - No polling, no webhooks, no CI/PR leg tracking in the workbench. Issue
   and PR state is Kiro Crew / Issue Radar territory now.
 

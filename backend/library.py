@@ -1,4 +1,7 @@
-"""Library: six canonical types, loadouts, snapshots (WS2).
+"""Library: six canonical types, loadouts (WS2).
+
+Versioning is git, not snapshots: every change is committed + pushed into
+the library's own repo (backend/libraryrepo.py).
 
 Filter semantics (locked, canonical-model §2.2): an item is in a loadout iff
 it matches *any* include entry AND *no* exclude entry. Includes match by
@@ -7,7 +10,6 @@ exact id, or by type (+ optional tag). Excludes always win.
 import time
 
 ITEM_TYPES = ("rules", "skills", "agents", "mcp", "prompts", "hooks")
-SNAPSHOT_CAP = 50
 
 
 def _now():
@@ -16,16 +18,6 @@ def _now():
 
 def _lib(doc):
     return doc["library"]
-
-
-def _snapshot(doc, kind, note=None):
-    lib = _lib(doc)
-    lib["snapshots"].append({
-        "ts": _now(), "kind": kind, "note": note,
-        "items": lib["items"], "loadouts": lib["loadouts"],
-    })
-    if len(lib["snapshots"]) > SNAPSHOT_CAP:
-        del lib["snapshots"][:len(lib["snapshots"]) - SNAPSHOT_CAP]
 
 
 def add_item(store, item):
@@ -45,7 +37,6 @@ def add_item(store, item):
         rec["version"] = 1
         rec["updated"] = _now()
         _lib(doc)["items"][iid] = rec
-        _snapshot(doc, "change", "add %s" % iid)
         return rec
     return store.save(mut)
 
@@ -62,7 +53,6 @@ def edit_item(store, item_id, patch):
             rec[k] = v
         rec["version"] = rec.get("version", 1) + 1
         rec["updated"] = _now()
-        _snapshot(doc, "change", "edit %s" % item_id)
         return rec
     return store.save(mut)
 
@@ -73,7 +63,6 @@ def delete_item(store, item_id):
         if item_id not in items:
             raise ValueError("no such item: %s" % item_id)
         del items[item_id]
-        _snapshot(doc, "change", "delete %s" % item_id)
         return {"deleted": item_id}
     return store.save(mut)
 
@@ -133,7 +122,6 @@ def create_loadout(store, loadout):
         rec["id"] = lid
         rec.setdefault("excludes", [])
         _lib(doc)["loadouts"][lid] = rec
-        _snapshot(doc, "change", "loadout %s" % lid)
         return rec
     return store.save(mut)
 
@@ -146,7 +134,6 @@ def update_loadout(store, loadout_id, patch):
         for k, v in (patch or {}).items():
             if k != "id":
                 lo[k] = v
-        _snapshot(doc, "change", "loadout %s" % loadout_id)
         return lo
     return store.save(mut)
 
@@ -159,22 +146,6 @@ def assign_loadout(store, project, loadout_ref):
             raise ValueError("no such loadout: %s" % loadout_ref)
         doc["projects"][project]["loadout"]["ref"] = loadout_ref or "core"
         return doc["projects"][project]["loadout"]
-    return store.save(mut)
-
-
-def snapshots(store):
-    return store.load()["library"]["snapshots"]
-
-
-def restore(store, ts):
-    def mut(doc):
-        for s in _lib(doc)["snapshots"]:
-            if s["ts"] == ts:
-                _lib(doc)["items"] = s["items"]
-                _lib(doc)["loadouts"] = s["loadouts"]
-                _snapshot(doc, "restore", "restore %s" % ts)
-                return {"restored": ts}
-        raise ValueError("no snapshot at %s" % ts)
     return store.save(mut)
 
 
@@ -214,5 +185,4 @@ def seed(doc, seed_items=None, seed_loadouts=None):
         if lo["id"] not in lib["loadouts"]:
             lib["loadouts"][lo["id"]] = dict(lo)
             changed = True
-    if changed:
-        _snapshot(doc, "seed")
+    return changed
