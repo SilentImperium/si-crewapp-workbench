@@ -11,6 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 
 import projects
 import ledger
@@ -115,9 +116,10 @@ def _route(method, path, body=None):
             return 502, {"error": str(e)}
 
     # --- github token file: status + manual install ---------------------------
-    # The token lives in a FILE under the app data dir (the OAuth callback
-    # writes it there too); the "Token file" setting is that file's NAME.
-    # These routes never read or return the token itself.
+    # The token lives in a FILE under the app data dir (the device flow
+    # writes it there). The file's NAME is an internal detail (settings
+    # github.token_file, default "github-token") — the UI no longer asks
+    # the user about it. These routes never read or return the token.
     def _token_file_name(doc):
         tf = ((doc.get("settings", {}).get("github", {}) or {})
               .get("token_file") or "").strip() or "github-token"
@@ -158,8 +160,9 @@ def _route(method, path, body=None):
     if p == "/github/token" and m == "POST":
         tok = ((body or {}).get("token") or "").strip()
         if not tok:
-            return 400, {"error": "token required — paste the token itself "
-                                  "here, not into the Token file field"}
+            return 400, {"error": "token required — the UI installs tokens "
+                                  "via Authorize (device flow); this route "
+                                  "is for pasting one manually"}
         try:
             tf = _token_file_name(_STORE.load())
         except ValueError as e:
@@ -470,6 +473,23 @@ def _route(method, path, body=None):
                      dev.get("verification_uri_complete") or "",
                      "user_code": dev.get("user_code"),
                      "interval": interval, "expires_in": expires_in}
+
+    if p == "/oauth/device-open" and m == "POST":
+        # Hand the device-activation URL to the OS so the user's DEFAULT
+        # browser opens it. The KiroCrew webview blocks window.open, and a
+        # desktop app should not fight that — the backend runs on the same
+        # machine and can open the page directly. Only the github device
+        # page is accepted: this route must never become a generic
+        # "open any URL" primitive.
+        url = ((body or {}).get("url") or "").strip()
+        if not url.startswith("https://github.com/login/device"):
+            return 400, {"error": "only https://github.com/login/device "
+                                  "urls can be opened"}
+        try:
+            opened = bool(webbrowser.open(url))
+        except Exception:  # noqa: BLE001 — no browser, odd default etc.
+            opened = False
+        return 200, {"opened": opened, "url": url}
 
     if p == "/oauth/device-poll" and m == "POST":
         doc = _STORE.load()

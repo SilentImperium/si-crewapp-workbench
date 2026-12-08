@@ -1994,19 +1994,19 @@ function settingsTab() {
     }
   };
 
-  // Token status. The token lives in a FILE under the app data dir (the
-  // device flow writes it there); the "Token file" field above is that
-  // file's NAME. Status never shows the token itself. It also drives the
-  // Authorize/Deauthorise button below: present -> Deauthorise.
+  // Token status. The token lives in a file under the app data dir — an
+  // internal detail: Authorize writes it, Deauthorise removes it, and the
+  // user never has to know its name or path. Status never shows the token
+  // itself. It also drives the Authorize/Deauthorise button below:
+  // present -> Deauthorise.
   const tokStatus = h("div", { class: "hint" });
   const refreshTok = () => {
     api("/github/token").then((r) => {
       tokStatus.replaceChildren(r.present
-        ? h("span", {}, "✓ token present — ", h("code", {}, r.token_file),
-            " (", r.bytes, " bytes) at ", h("code", {}, r.path))
+        ? h("span", {}, "✓ token present — installed by Authorize, "
+            + "removed by Deauthorise")
         : h("span", { class: "dangerhint" },
-            "✗ no token yet — expected at ", h("code", {}, r.path),
-            " — click Authorize GitHub to install one"));
+            "✗ no token yet — click Authorize GitHub to install one"));
       setAuthMode(r.present ? "deauth" : "auth");
     }).catch((e) => tokStatus.replaceChildren(errBox(e.message)));
   };
@@ -2037,23 +2037,33 @@ function settingsTab() {
       const openUri = r.verification_uri_complete || uri;
       const code = r.user_code || "";
       const status = h("div", { class: "hint" });
+      // Opening the page: webviews block window.open, and a silent null
+      // return made the old button do nothing at all. Ask the backend —
+      // it runs on the same machine — to hand the URL to the OS default
+      // browser instead; window.open stays as the fallback.
+      const winOpen = () => {
+        let w = null;
+        try { w = window.open(openUri, "_blank", "noopener"); }
+        catch (e) { /* blocked — the banner covers it */ }
+        if (!w) banner("could not open a page — open " + uri
+          + " manually and enter the code below");
+      };
+      const openNow = () => {
+        api("/oauth/device-open", { method: "POST", body: { url: openUri } })
+          .then((o) => { if (!o.opened) winOpen(); })
+          .catch(() => winOpen());
+      };
       const openBtn = h("button", { type: "button", class: "ghost" },
         "Open " + uri.replace(/^https?:\/\//, ""));
-      openBtn.onclick = () => {
-        try { window.open(openUri, "_blank", "noopener"); }
-        catch (e) { banner("could not open a tab — visit " + uri
-          + " manually"); }
-      };
-      // copy-to-clipboard icon right beside the code. navigator.clipboard
-      // needs a secure context, so fall back to execCommand for webviews
-      // where it is missing or blocked.
-      const copyCode = () => {
-        const ok = () => banner("code copied — paste it on github.com", "ok");
-        const no = () => banner("could not copy — select the code manually");
+      openBtn.onclick = openNow;
+      // copy-to-clipboard helper. navigator.clipboard needs a secure
+      // context, so fall back to execCommand for webviews where it is
+      // missing or blocked.
+      const copyText = (text, onOk, onNo) => {
         const legacy = () => {
           try {
             const ta = document.createElement("textarea");
-            ta.value = code;
+            ta.value = text;
             ta.setAttribute("readonly", "");
             ta.style.position = "fixed";
             ta.style.opacity = "0";
@@ -2061,15 +2071,19 @@ function settingsTab() {
             ta.select();
             const done = document.execCommand("copy");
             ta.remove();
-            if (done) ok(); else no();
-          } catch (e) { no(); }
+            if (done) onOk(); else onNo();
+          } catch (e) { onNo(); }
         };
         try {
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(code).then(ok, legacy);
+            navigator.clipboard.writeText(text).then(onOk, legacy);
           } else legacy();
         } catch (e) { legacy(); }
       };
+      const copyNote = h("span", { class: "muted" });
+      const copyCode = () => copyText(code,
+        () => { copyNote.textContent = "copied ✓"; },
+        () => { copyNote.textContent = "copy blocked — select the code"; });
       const copyBtn = h("button", {
         type: "button", class: "ghost copybtn",
         title: "copy the code to the clipboard",
@@ -2083,15 +2097,21 @@ function settingsTab() {
         + "</path></svg>";
       copyBtn.onclick = copyCode;
       devBox.replaceChildren(
-        h("div", {}, "1. open ", h("code", {}, uri),
-          " — or use the button below"),
+        h("div", {}, "1. approve on ", h("code", {}, uri),
+          " — it should open in your browser; if not, use the button"),
         h("div", { class: "inlineform", style: "margin:6px 0" },
           h("span", {}, "2. enter this code:"),
           h("code", { style: "font-size:16px;letter-spacing:2px" }, code),
-          copyBtn),
+          copyBtn, copyNote),
         h("div", { class: "btnrow" }, openBtn),
         status,
       );
+      // Make the code impossible to miss: a banner at the top of the app
+      // plus an automatic clipboard copy — and open the page in the
+      // default browser straight away, the way a desktop app should.
+      banner("GitHub device code " + code + " — approve at " + uri, "ok");
+      copyCode();
+      openNow();
       let interval = Number(r.interval) || 5;
       const tick = async () => {
         if (gen !== devGen || !devBox.isConnected) { devStop(); return; }
@@ -2136,7 +2156,7 @@ function settingsTab() {
     if (mode === "deauth") {
       const deBtn = h("button", {
         type: "button", class: "ghost",
-        title: "remove the stored token file — Authorize again any time",
+        title: "remove the stored GitHub token — Authorize again any time",
       }, "Deauthorise");
       deBtn.onclick = () => {
         const yes = h("button", {}, "deauthorise");
@@ -2147,7 +2167,7 @@ function settingsTab() {
           try {
             await api("/github/token", { method: "DELETE" });
             identBox.replaceChildren();
-            banner("deauthorised — token file removed; "
+            banner("deauthorised — GitHub token removed; "
               + "Authorize again any time", "ok");
             refreshTok();  // status now missing -> slot flips back
           } catch (e) {
@@ -2172,9 +2192,6 @@ function settingsTab() {
     field("Client ID", "github.client_id", input("text", "BYO — register a GitHub OAuth App"),
       "OAuth App client id (repo scope). Leave blank to use the shipped default."),
     field("Scope", "github.scope", input("text")),
-    field("Token file", "github.token_file", input("text"),
-      "the NAME of the file (under the app data dir) the token is stored in — "
-      + "Authorize (device flow) writes it there. NOT the token itself."),
     tokStatus,
     authSlot,
     devBox,
@@ -2265,6 +2282,9 @@ function settingsTab() {
   in0["oauth.port"].addEventListener("change", refreshGhNote);
   refreshGhNote();
 
+  // The token file's NAME stays an internal detail: captured from the
+  // loaded settings and echoed back on Save, never user-editable.
+  let ghTokFile = "github-token";
   const loadNote = h("p", { class: "muted" }, loading("settings"));
   api("/settings").then((s) => {
     loadNote.replaceChildren();
@@ -2276,6 +2296,7 @@ function settingsTab() {
     // the owner dropdown has no options yet, so the loop above could not
     // seed it — rebuild it around the saved value
     const savedOwner = ((s.github || {}).default_owner) || "";
+    ghTokFile = (((s.github || {}).token_file) || "").trim() || "github-token";
     ownerSel.replaceChildren(
       h("option", { value: savedOwner }, savedOwner || "— none set —"));
     raw.value = JSON.stringify(s, null, 2);
@@ -2296,7 +2317,7 @@ function settingsTab() {
         github: {
           client_id: in0["github.client_id"].value,
           scope: in0["github.scope"].value || "repo",
-          token_file: in0["github.token_file"].value || "github-token",
+          token_file: ghTokFile,
           default_owner: (in0["github.default_owner"].value || "").trim(),
           poll_minutes: Number(in0["github.poll_minutes"].value) || 5,
           mock: in0["github.mock"].checked,
