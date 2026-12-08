@@ -1,0 +1,311 @@
+"""Smoke test: WS1 — the one-click Issue Radar registration (locked,
+additive read-modify-write), read-only crew discovery, project intel,
+the project console route, and the gas-town -> gas-city store migration.
+
+Run from repo root:  python tests/smoke_radar_intel.py
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+BACKEND = os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "backend")
+sys.path.insert(0, BACKEND)
+
+# Radar fixture home: every test writes its own config.json + lock there
+CREW_HOME = tempfile.mkdtemp(prefix="siwb-radar-crew-")
+os.environ["KIROCREW_HOME"] = CREW_HOME
+
+import api          # noqa: E402
+import github       # noqa: E402
+import intel        # noqa: E402
+import projects     # noqa: E402
+import radar        # noqa: E402
+
+DATA = tempfile.mkdtemp(prefix="siwb-radar-data-")
+WORK = tempfile.mkdtemp(prefix="siwb-radar-work-")
+RADAR_DATA = os.path.join(CREW_HOME, "apps", "issue-radar", "data")
+os.makedirs(RADAR_DATA, exist_ok=True)
+CFG = os.path.join(RADAR_DATA, "config.json")
+
+fails = []
+checks = 0
+# hermetic: no network for the git-baseline live verify
+real_repo_state = github.github_repo_state
+github.github_repo_state = lambda doc, o, n: ("exists", "patched (test)")
+
+
+def check(name, cond, detail=""):
+    global checks
+    checks += 1
+    print(("PASS " if cond else "FAIL ") + name
+          + ((" — " + detail) if detail and not cond else ""))
+    if not cond:
+        fails.append(name)
+
+
+def write_cfg(cfg):
+    with open(CFG, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def read_cfg_bytes():
+    with open(CFG, "rb") as f:
+        return f.read()
+
+
+def mkdir(name):
+    p = os.path.join(WORK, name)
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+OTHER_ROW = {"owner": "other", "repo": "keep", "provider": "github",
+             "host": "github.com", "enabled": True, "permissions": None}
+OTHER_ROW_2 = {"owner": "acme", "repo": "sibling", "provider": "github",
+               "host": "github.com", "enabled": False, "permissions": None}
+
+try:
+    api.init(DATA)
+
+    p_dir = mkdir("radarproj")
+    with open(os.path.join(p_dir, "main.py"), "w", encoding="utf-8") as f:
+        f.write("print('hi')\n")
+
+    # --- 1. register: additive RMW — other rows + other keys untouched -----
+    write_cfg({"theme": "dark", "repos": [OTHER_ROW]})
+    st, proj = api.dispatch("POST", "/projects", {
+        "name": "Radar Proj", "path": p_dir,
+        "owner": "acme", "repo": "widget"})
+    check("project created", st == 201, str(proj)[:200])
+    st, out = api.dispatch("POST", "/projects/radar-proj/radar/register")
+    check("register: 200 + appended",
+          st == 200 and out.get("action") == "appended"
+          and out.get("verified") is True, str(out)[:200])
+    cfg = json.loads(read_cfg_bytes().decode("utf-8"))
+    rows = cfg.get("repos") or []
+    check("register: other row untouched",
+          cfg.get("theme") == "dark" and len(rows) == 2
+          and rows[0] == OTHER_ROW, str(cfg)[:300])
+    mine = rows[1]
+    check("register: row shape is Issue Radar's exact shape",
+          set(mine) == {"owner", "repo", "provider", "host", "enabled",
+                        "permissions"}
+          and mine["owner"] == "acme" and mine["repo"] == "widget"
+          and mine["provider"] == "github" and mine["host"] == "github.com"
+          and mine["enabled"] is True, str(mine))
+    st, proj = api.dispatch("GET", "/projects/radar-proj")
+    check("register: project record flagged",
+          st == 200 and proj["radar"]["registered"] is True, str(proj)[:200])
+
+    # --- 2. idempotent: second register changes nothing ---------------------
+    before = read_cfg_bytes()
+    st, out = api.dispatch("POST", "/projects/radar-proj/radar/register")
+    check("register: idempotent (already-connected)",
+          st == 200 and out.get("action") == "already-connected"
+          and read_cfg_bytes() == before, str(out)[:200])
+
+    # --- 3. re-enable a disabled row (that row only) -------------------------
+    write_cfg({"repos": [OTHER_ROW, OTHER_ROW_2]})
+    # module-level: the re-enable case needs no project record
+    doc = api._STORE.load()
+    out = radar.register(doc, "acme", "sibling")
+    check("register: disabled row re-enabled",
+          out.get("action") == "re-enabled", str(out)[:200])
+    cfg = json.loads(read_cfg_bytes().decode("utf-8"))
+    check("register: re-enable touched only that row",
+          cfg["repos"][0] == OTHER_ROW
+          and cfg["repos"][1]["enabled"] is True
+          and {k: v for k, v in cfg["repos"][1].items() if k != "enabled"}
+          == {k: v for k, v in OTHER_ROW_2.items() if k != "enabled"},
+          str(cfg)[:300])
+
+    # --- 4. refusals ----------------------------------------------------------
+    with open(CFG, "w", encoding="utf-8") as f:
+        f.write("{not json at all")
+    st, body = api.dispatch("POST", "/projects/radar-proj/radar/register")
+    check("register: unparsable config -> 400 refusal",
+          st == 400 and "can't be parsed" in body.get("error", ""),
+          str(body)[:200])
+    st, body = api.dispatch("POST", "/projects/no-such-proj/radar/register")
+    check("register: unknown project -> 404", st == 404)
+    # owner/repo missing refusal (module-level; the record above has them)
+    write_cfg({"repos": []})
+    doc = api._STORE.load()
+    try:
+        radar.register(doc, "", "")
+        check("register: missing owner/repo -> ValueError", False)
+    except ValueError as e:
+        check("register: missing owner/repo -> ValueError",
+              "owner and repo are required" in str(e), str(e))
+
+    # --- 5. lock contention: a held lock is waited out, then an honest error --
+    write_cfg({"repos": []})
+    lock_path = os.path.join(RADAR_DATA, "config.json.lock")
+    holder = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            import msvcrt
+            msvcrt.locking(holder, msvcrt.LK_NBLCK, 1)
+        except ImportError:
+            import fcntl
+            fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        held = True
+    except OSError:
+        held = False   # something already holds it — even better for this test
+    if held:
+        doc = api._STORE.load()
+        try:
+            radar.register(doc, "acme", "widget", lock_timeout=0.4)
+            check("register: held lock -> LockTimeout", False,
+                  "register succeeded while the lock was held")
+        except ValueError as e:
+            check("register: held lock -> LockTimeout",
+                  "config lock" in str(e), str(e))
+        try:
+            import msvcrt
+            msvcrt.locking(holder, msvcrt.LK_UNLCK, 1)
+        except (ImportError, OSError):
+            pass
+    os.close(holder)
+
+    # --- 6. read-only crew discovery ------------------------------------------
+    crews = os.path.join(RADAR_DATA, "repos", "acme", "widget", "crews")
+    os.makedirs(crews, exist_ok=True)
+    with open(os.path.join(crews, "c_00000001.json"), "w",
+              encoding="utf-8") as f:
+        json.dump({"id": "c_00000001", "name": "Ops Crew",
+                   "agent": "kirocrew", "model": "m1", "enabled": True,
+                   "max_open": 3}, f)
+    with open(os.path.join(crews, "c_ZZZZ.json"), "w", encoding="utf-8") as f:
+        json.dump({"id": "c_ZZZZ", "name": "Bad Shape"}, f)
+    with open(os.path.join(crews, "notes.json"), "w", encoding="utf-8") as f:
+        json.dump({"note": "not a crew"}, f)
+    found = radar.list_crews("acme", "widget")
+    check("crews: only well-shaped crew records",
+          len(found) == 1 and found[0]["id"] == "c_00000001"
+          and found[0]["name"] == "Ops Crew", str(found))
+    check("crews: absent app -> []", radar.list_crews("nobody", "nothing")
+          == [] and radar.list_crews("", "") == [])
+
+    # --- 7. console route: one fetch, everything on the page ------------------
+    # re-establish the connected row (sections 3-5 rewrote the config)
+    write_cfg({"repos": [{"owner": "acme", "repo": "widget",
+                          "provider": "github", "host": "github.com",
+                          "enabled": True, "permissions": None}]})
+    st, cons = api.dispatch("GET", "/projects/radar-proj/console")
+    check("console: 200 + all sections",
+          st == 200 and all(k in cons for k in
+                            ("project", "state", "detect", "intel",
+                             "radar", "provision")), str(cons)[:200])
+    check("console: radar section live",
+          cons["radar"]["connected"] is True
+          and cons["radar"]["entry"] is not None
+          and len(cons["radar"]["crews"]) == 1, str(cons["radar"])[:200])
+    check("console: intel scanned the folder",
+          cons["intel"]["exists"] is True
+          and any(t["name"] == "main.py" for t in cons["intel"]["top"]),
+          str(cons["intel"])[:200])
+    check("console: detect + provision sections",
+          cons["detect"]["is_git"] is False
+          and cons["provision"]["status"] == "unprovisioned",
+          str(cons)[:200])
+    st, _ = api.dispatch("GET", "/projects/no-such/console")
+    check("console: unknown project -> 404", st == 404)
+
+    # --- 8. intel: ecosystem detection + honest misses ------------------------
+    p_intel = mkdir("intelproj")
+    os.makedirs(os.path.join(p_intel, ".aidlc"), exist_ok=True)
+    with open(os.path.join(p_intel, ".aidlc", "onboarding.md"), "w",
+              encoding="utf-8") as f:
+        f.write("# aidlc\n")
+    with open(os.path.join(p_intel, "aidlc.settings.json"), "w",
+              encoding="utf-8") as f:
+        f.write("{}\n")
+    os.makedirs(os.path.join(p_intel, ".beads"), exist_ok=True)
+    with open(os.path.join(p_intel, "beads.jsonl"), "w",
+              encoding="utf-8") as f:
+        f.write("{}\n")
+    for i in range(3):
+        with open(os.path.join(p_intel, "mod%d.py" % i), "w",
+                  encoding="utf-8") as f:
+            f.write("x = %d\n" % i)
+    with open(os.path.join(p_intel, "README.md"), "w",
+              encoding="utf-8") as f:
+        f.write("# readme\n")
+    scan = intel.scan(p_intel)
+    eco = scan.get("ecosystems") or {}
+    check("intel: aidlc detected via markers",
+          eco.get("aidlc", {}).get("detected") is True
+          and ".aidlc" in eco["aidlc"]["markers"], str(eco.get("aidlc")))
+    check("intel: beads detected via markers",
+          eco.get("beads", {}).get("detected") is True
+          and ".beads" in eco["beads"]["markers"], str(eco.get("beads")))
+    check("intel: extension census",
+          scan.get("extensions", {}).get("py") == 3, str(scan.get("extensions")))
+    miss = intel.scan(os.path.join(WORK, "no-such-dir"))
+    check("intel: missing folder -> honest miss",
+          miss.get("exists") is False and "not a directory" in
+          miss.get("error", ""), str(miss))
+    none = intel.scan("")
+    check("intel: no folder set -> honest miss",
+          none.get("exists") is False and "no project folder set"
+          in none.get("error", ""), str(none))
+
+    # --- 9. gas-city store migration (runs last: re-inits the store) ----------
+    DATA2 = tempfile.mkdtemp(prefix="siwb-radar-data2-")
+    old_store = {
+        "version": 1,
+        "settings": {"github": {"client_id": "", "scope": "repo",
+                                "token_file": "github-token",
+                                "default_owner": ""},
+                     "oauth": {"port": 8742}},
+        "projects": {"old-proj": {
+            "id": "old-proj", "name": "Old Proj", "type": "code-repo",
+            "path": "", "repo": {"owner": "acme", "repo": "old",
+                                 "baseline": "main"},
+            "radar": {"crew": "", "registered": False}, "pinned": False,
+            "loadout": {"ref": "core"}, "harnesses": ["universal"],
+            "provisioning": {"approach": "gas-town"},
+            "steps": [
+                {"id": "git-baseline", "name": "git clone with a GitHub "
+                 "origin remote", "enabled": True, "status": "needs-run",
+                 "last_run": None, "note": None},
+                {"id": "radar-onboard", "name": "stale radar name",
+                 "enabled": True, "status": "needs-run", "last_run": None,
+                 "note": None},
+                {"id": "provisioning", "name": "provisioning approach "
+                 "(config-emit / aidlc / gas-town)", "enabled": True,
+                 "status": "needs-run", "last_run": None, "note": None},
+            ],
+            "created": "2020-01-01T00:00:00Z", "updated": "2020-01-01T00:00:00Z"}},
+        "workflow_runs": {}, "library": {"items": {}, "loadouts": {}},
+        "harnesses": {}, "chat": {"messages": []}, "oauth": {},
+    }
+    with open(os.path.join(DATA2, "store.json"), "w", encoding="utf-8") as f:
+        json.dump(old_store, f)
+    api.init(DATA2)
+    st, projs = api.dispatch("GET", "/projects")
+    old = (projs or [{}])[0]
+    check("migration: gas-town -> gas-city on existing store",
+          st == 200 and old["provisioning"]["approach"] == "gas-city",
+          str(old.get("provisioning")))
+    names = {s["id"]: s["name"] for s in old.get("steps", [])}
+    check("migration: step names refreshed from CODE_REPO_STEPS",
+          "gas-city" in names.get("provisioning", "")
+          and names.get("radar-onboard") != "stale radar name",
+          str(names))
+    shutil.rmtree(DATA2, ignore_errors=True)
+
+finally:
+    github.github_repo_state = real_repo_state
+    shutil.rmtree(DATA, ignore_errors=True)
+    shutil.rmtree(WORK, ignore_errors=True)
+    shutil.rmtree(CREW_HOME, ignore_errors=True)
+
+if fails:
+    print("\nFAIL (%d of %d): %s" % (len(fails), checks, ", ".join(fails)))
+    sys.exit(1)
+print("\nALL PASS (%d checks)" % checks)

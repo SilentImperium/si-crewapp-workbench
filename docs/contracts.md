@@ -40,10 +40,12 @@ the "no self-managed port" rule — it binds to loopback only.
 - No polling, no webhooks, no CI/PR leg tracking in the workbench. Issue
   and PR state is Kiro Crew / Issue Radar territory now.
 
-## 2. Issue Radar registry (read-only)
+## 2. Issue Radar registry (read + one-click register)
 
-The workbench verifies a project's Issue Radar connection by reading
-Issue Radar's own registry file from disk — it **never writes it**:
+The workbench reads Issue Radar's registry freely and **writes exactly
+one thing**: registering a project's repo (`radar.register` —
+`POST /projects/<id>/radar/register`, the console's one-click
+"hey it's in issue radar now"). Everything else is read-only.
 
 - Path: `$KIROCREW_HOME/apps/issue-radar/data/config.json`
   (default `$KIROCREW_HOME` = `~/.kiro/crew`).
@@ -51,14 +53,37 @@ Issue Radar's own registry file from disk — it **never writes it**:
   A matching row = connected; a missing `provider`/`host` means
   `github`/`github.com` (Issue Radar's defaults).
 - Matching: case-insensitive owner/repo; only GitHub entries count.
-- **Radar-off-tolerant (locked):** an absent app, missing/malformed config,
-  or a disabled entry is reported as *not connected* — amber chip,
-  `needs-run` step with the guidance "Open Issue Radar and connect
-  owner/repo". Never red, never an error, never a crash. The workbench
-  does not own Issue Radar's registry; connecting happens inside
-  Issue Radar.
-- Read live on every `/state` and `/setup` view and on re-running the
-  `radar-onboard` step — a stored "done" flag can never go stale.
+- **Register-only contract (locked):** registration is a locked,
+  additive read-modify-write under Issue Radar's own `config.json.lock`
+  — the same lock file Issue Radar's config writes hold, the same
+  exclusive-lock semantics (`msvcrt` on Windows, `fcntl` elsewhere), a
+  bounded retry (~15 s) and then an honest error, never an indefinite
+  hang. The write is atomic and mirrors Issue Radar's own
+  (`utf-8`, `indent=2`, no trailing newline). The appended row matches
+  Issue Radar's `add_connected_repo` shape exactly:
+  `{"owner", "repo", "provider": "github", "host": "github.com",
+  "enabled": true, "permissions"}`. Idempotent: absent → append;
+  present but disabled → re-enable that row only; present and enabled →
+  left as-is (permissions refreshed when a fresh live lookup
+  succeeded). Other rows and other top-level config keys are never
+  deleted, edited, or reordered. Permissions are fetched live from
+  GitHub best-effort — a row without permissions is exactly what Issue
+  Radar itself stores when its lookup fails. After the write, the
+  registration is live-verified by re-reading the registry.
+- **Refusals:** a config that exists but cannot be parsed is refused
+  (400) — the workbench never touches a config it cannot parse; a
+  project without owner/repo is refused the same way.
+- **Radar-off-tolerant (locked):** an absent app, missing/malformed
+  config, or a disabled entry is reported as *not connected* — amber
+  chip, `needs-run` step pointing at the one-click register (or at
+  Issue Radar itself). Never red, never an error, never a crash.
+- Read live on every `/state`, `/console`, and `/setup` view and on
+  re-running the `radar-onboard` step — a stored "done" flag can never
+  go stale.
+- Read-only crew discovery: `radar.list_crews` reads
+  `<data>/repos/<owner>/<repo>/crews/*.json` (crew ids `c_` + 8 hex
+  chars, Issue Radar's shape); an absent app/dir is `[]`, never an
+  error.
 
 ## 3. Kiro Crew gateway channel (provisional)
 
@@ -102,22 +127,29 @@ no side doors:
 
 Both surfaces may patch a project in place (`harnesses`, `provisioning`);
 explicit `null` is meaningful (null harnesses → universal default; null
-provisioning → un-provisioned). Neither surface ever writes Issue
-Radar's registry or Gas Town's config.
+provisioning → un-provisioned). Neither surface writes Gas City's
+config. The one write into Issue Radar's territory — repo registration
+(§2) — is a route on the same table
+(`POST /projects/<id>/radar/register`); the Foreman/MCP tool exposing
+it ships with the project console.
 
-## 6. Gas Town tooling (guidance only)
+## 6. Gas City toolchain (guidance only)
 
-The `gas-town` provisioning approach (canonical-model §3) is a **gate +
-tooling check + guidance** — the workbench never writes Gas Town's
-config, mirroring the Issue Radar rule (§2):
+The `gas-city` provisioning approach (canonical-model §3) is a **gate +
+toolchain check + guidance**. Gas City (`gc`/`bd`, beads) supersedes
+the old `gas-town` approach: the store migration in `api.init` renames
+existing records, and the legacy alias is still accepted and normalized
+on write. The workbench never writes Gas City's config, mirroring the
+Issue Radar register-only rule (§2):
 
-- **Mutual exclusion (locked):** gas-town is only offered while the
+- **Mutual exclusion (locked):** gas-city is only offered while the
   project is NOT Issue Radar-connected. The live registry check decides
   (`_radar_check`): a connected project **refuses** the run with a note
   pointing at config-emit/aidlc instead.
-- **Radar-off-tolerant:** if `gt`/`br` are absent from PATH the status is
-  `needs-run` with an install note — never fatal, never an error.
+- **Toolchain-off-tolerant:** if `gc`/`bd` are absent from PATH the
+  status is `needs-run` with an install note — never fatal, never an
+  error, never a fake green.
 - **v1 writes nothing:** a successful check only reports the tool
-  versions and guidance ("add this repo as a rig in your Gas Town town
-  (`gt rig add …`)"). No `gt` CLI commands are invented or executed
-  beyond the version probes.
+  versions and guidance ("add this repo as a Gas City rig
+  (`gc rig add …`)"). No `gc`/`bd` CLI commands are invented or
+  executed beyond the version probes.

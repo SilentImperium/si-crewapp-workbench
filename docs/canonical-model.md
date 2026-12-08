@@ -143,7 +143,7 @@ old snapshots are gone.
   by default. Validated against the harness registry (built-ins + custom).
 - `provisioning`: an **optional per-project configuration**. `null` =
   unprovisioned (the default). Otherwise `{ "approach": …, …per-approach
-  config }` with approach ∈ `config-emit | aidlc | gas-town`; the approach
+  config }` with approach ∈ `config-emit | aidlc | gas-city`; the approach
   may be changed at any time. Per-approach config:
   - `config-emit`: `{ "approach": "config-emit" }` — emit harness config
     files into the project folder (meta file `.si-workbench-meta.json`).
@@ -151,10 +151,13 @@ old snapshots are gone.
     … } }` — deploy the AIDLC scaffold from a **per-project** source (git
     repo or local path). Not a global default: nothing is deployed unless
     the project opts in with a source.
-  - `gas-town`: `{ "approach": "gas-town", … }` — gt/br rig + workspace
-    setup. **Only offered when the project is NOT Issue Radar-connected**
-    (the two orchestration models are mutually exclusive); radar-off-
-    tolerant if `gt`/`br` are absent.
+  - `gas-city`: `{ "approach": "gas-city", … }` — Gas City rig +
+    workflow verification (`gc`/`bd`, gascity.com). **Only offered when
+    the project is NOT Issue Radar-connected** (the two orchestration
+    models are mutually exclusive); toolchain-off-tolerant if `gc`/`bd`
+    are absent. Supersedes the old `gas-town` approach: the store
+    migration renames existing records, and the legacy alias is still
+    accepted and normalized on write.
 - `code-repo` pipeline: `git-baseline` → `radar-onboard` → `provisioning`.
   The `provisioning` step executes the configured approach (above); a
   `null` provisioning reports an honest `needs-run` note — never a fake
@@ -168,7 +171,7 @@ old snapshots are gone.
   `provisioning` is re-checked against the project folder — hash-based
   drift detection via `.si-workbench-meta.json` (config-emit) or the
   deployed-file fingerprints (aidlc), plus the live radar gate for
-  gas-town. A stored "done" can never go stale green.
+  gas-city. A stored "done" can never go stale green.
 - **Legacy marker:** `.si-workbench.json` in the project folder was written
   by the old radar-onboard step; nothing writes it anymore. Import
   detection still reports its presence for old projects, nothing acts on it.

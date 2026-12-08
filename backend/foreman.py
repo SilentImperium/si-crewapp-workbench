@@ -32,7 +32,7 @@ on the workbench directly through your tools.
 The workbench tracks:
 - projects (code repos / work sites) — the first-class citizens. Each
   project carries its own loadout reference, its target harnesses, and an
-  OPTIONAL provisioning config (config-emit / aidlc / gas-town; null =
+  OPTIONAL provisioning config (config-emit / aidlc / gas-city; null =
   unprovisioned). Setup pipeline: git baseline, Issue Radar connection,
   provisioning step; dependency chips reflect live state.
 - a component library with loadouts, and harness config generation from it
@@ -42,7 +42,9 @@ The workbench tracks:
 - resumable workflow runs
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
-watching them. The workbench never writes Issue Radar's registry.
+watching them. The workbench reads Issue Radar's registry live; its one
+write is repo registration there (locked, additive, live-verified —
+contracts.md §2). It never edits or removes Issue Radar's other rows.
 
 Rules of the site:
 - Read state with tools before you act; never guess ids.
@@ -60,8 +62,8 @@ Rules of the site:
 - Provisioning rules (read these before you act):
   - provisioning null means unprovisioned — that is a valid state, never
     "fix" it by inventing an approach the operator did not ask for.
-  - gas-town is mutually exclusive with Issue Radar: the live check
-    decides. A radar-connected project REFUSES the gas-town run; offer
+  - gas-city is mutually exclusive with Issue Radar: the live check
+    decides. A radar-connected project REFUSES the gas-city run; offer
     config-emit or aidlc instead.
   - aidlc deploys only from the project's own source (a git repo or a
     local path) — there is no global default; without a source the run
@@ -110,7 +112,7 @@ TOOLS = [
         "Create a project (id is derived from the name). With no owner "
         "given, the settings default owner (github.default_owner) is used "
         "when set. Optional: harnesses (target harness ids) and "
-        "provisioning ({approach: config-emit|aidlc|gas-town, source?}).",
+        "provisioning ({approach: config-emit|aidlc|gas-city, source?}).",
         {"name": _S, "owner": _S, "repo": _S, "path": _S, "type": _S,
          "harnesses": {"type": "array", "items": _S},
          "provisioning": {"type": "object"}},

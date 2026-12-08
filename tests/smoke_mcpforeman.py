@@ -15,7 +15,7 @@ BACKEND = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "backend")
 sys.path.insert(0, BACKEND)
 
-# Radar-off home: Issue Radar absent (gas-town stays offered)
+# Radar-off home: Issue Radar absent (gas-city stays offered)
 CREW_HOME = tempfile.mkdtemp(prefix="siwb-mcp-crew-")
 os.environ["KIROCREW_HOME"] = CREW_HOME
 

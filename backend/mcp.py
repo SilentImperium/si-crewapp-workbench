@@ -105,7 +105,7 @@ TOOL_DESC = {
                     "provisioning, steps).",
     "projects.create": "Create a project. Optional: loadout ref, harnesses "
                        "(target harness ids), provisioning "
-                       "{approach: config-emit|aidlc|gas-town, source?}.",
+                       "{approach: config-emit|aidlc|gas-city, source?}.",
     "projects.import": "Import a local folder as a project (git/radar "
                        "detection).",
     "projects.update": "Patch a project in place: path/owner/repo/baseline/"

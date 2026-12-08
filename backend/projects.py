@@ -16,7 +16,7 @@ import provision
 CODE_REPO_STEPS = [
     ("git-baseline", "git clone with a GitHub origin remote"),
     ("radar-onboard", "live-verify + guide: connected in Issue Radar"),
-    ("provisioning", "provisioning approach (config-emit / aidlc / gas-town)"),
+    ("provisioning", "provisioning approach (config-emit / aidlc / gas-city)"),
 ]
 
 HARNESS_MARKERS = {
@@ -36,8 +36,10 @@ MARKER_FILE = ".si-workbench.json"
 # (the default). Approaches (canonical-model §3):
 #   config-emit — emit harness config files into the project (WS-C)
 #   aidlc        — deploy the AIDLC scaffold from a per-project source
-#   gas-town     — gt/br rig + workspace setup (only when NOT radar-connected)
-PROVISIONING_APPROACHES = ("config-emit", "aidlc", "gas-town")
+#   gas-city     — Gas City rig + workflow setup (only when NOT
+#                  radar-connected; the two orchestration models are
+#                  mutually exclusive)
+PROVISIONING_APPROACHES = ("config-emit", "aidlc", "gas-city")
 
 
 def _clean_harnesses(raw):
@@ -59,6 +61,11 @@ def _clean_provisioning(raw):
     if not isinstance(raw, dict):
         raise ValueError("provisioning must be an object or null")
     approach = (raw.get("approach") or "").strip()
+    if approach == "gas-town":
+        # legacy alias: Gas City supersedes Gas Town (the store migration
+        # in api.init rewrites existing records; this keeps any new write
+        # honest without a second migration path)
+        approach = "gas-city"
     if not approach:
         raise ValueError("provisioning.approach required "
                          "(%s), or set provisioning to null"
@@ -480,12 +487,14 @@ def verify_git_baseline_step(steps, store, proj, fresh=False):
     return steps
 
 
-# --- Issue Radar: live registry verify (the workbench NEVER writes it) ------
-# Issue Radar owns $KIROCREW_HOME/apps/issue-radar/data/config.json; the
-# workbench only reads it. A connected repo is a row in its "repos" list;
-# a missing provider/host means GitHub (Issue Radar's defaults). Absent or
-# malformed config is "not connected" — never an error, never a crash
-# (Radar-off-tolerant, contracts.md).
+# --- Issue Radar: live registry verify + one-click register ------------------
+# Issue Radar owns $KIROCREW_HOME/apps/issue-radar/data/config.json. The
+# workbench reads it freely; it WRITES one thing only — registering a
+# repo (radar.register: locked, additive, live-verified; contracts.md §2).
+# A connected repo is a row in its "repos" list; a missing provider/host
+# means GitHub (Issue Radar's defaults). Absent or malformed config is
+# "not connected" — never an error, never a crash (Radar-off-tolerant,
+# contracts.md).
 
 def _radar_config_path():
     crew_home = os.environ.get("KIROCREW_HOME") or os.path.join(
@@ -538,10 +547,9 @@ def _radar_check(owner, repo):
     slug = "%s/%s" % (owner, repo)
     entry = _radar_entry(_radar_registry(), owner, repo)
     if entry is None:
-        return "needs-run", ("not connected in Issue Radar — open Issue "
-                             "Radar and connect %s there (the workbench "
-                             "never writes Issue Radar's registry for "
-                             "you)" % slug)
+        return "needs-run", ("%s is not connected in Issue Radar — register "
+                             "it from the project console (one click), or "
+                             "connect it inside Issue Radar" % slug)
     if entry.get("enabled", True) is False:
         return "needs-run", ("Issue Radar has %s but the entry is "
                              "disabled — enable it in Issue Radar" % slug)
@@ -569,7 +577,7 @@ def verify_radar_step(steps, proj):
 def verify_provisioning_step(steps, store, proj, data_dir=None):
     """In-place: the provisioning step's DISPLAYED status is verified
     live (drift detection against the project folder + the live radar
-    gate for gas-town), never the stale stored flag — same contract as
+    gate for gas-city), never the stale stored flag — same contract as
     verify_git_baseline_step / verify_radar_step."""
     prov = proj.get("provisioning")
     for s in steps:
@@ -579,11 +587,11 @@ def verify_provisioning_step(steps, store, proj, data_dir=None):
             s["status"] = "needs-run"
             s["note"] = provision.unconfigured_note()
             continue
-        if prov.get("approach") == "gas-town":
+        if prov.get("approach") == "gas-city":
             repo = proj.get("repo") or {}
             connected = (_radar_check(repo.get("owner"),
                                      repo.get("repo"))[0] == "done")
-            st, note = provision.check_gas_town(connected)
+            st, note = provision.check_gas_city(connected)
         else:
             try:
                 st, note = provision.check(store.load(), proj, data_dir)
@@ -768,8 +776,10 @@ def run_step(store, pid, step_id=None, data_dir=None):
                             s["note"] = why
             elif s["id"] == "radar-onboard":
                 # live verify + guide: re-read Issue Radar's registry from
-                # disk (never the store — the lock is not reentrant, and
-                # the workbench never writes Issue Radar's config)
+                # disk (never the store — the lock is not reentrant).
+                # Registration itself is the console's one-click route
+                # (radar.register — locked, additive, verified); this step
+                # verifies and points at it.
                 repo = proj.get("repo") or {}
                 status, note = _radar_check(repo.get("owner"),
                                             repo.get("repo"))
@@ -777,18 +787,18 @@ def run_step(store, pid, step_id=None, data_dir=None):
             elif s["id"] == "provisioning":
                 # optional per-project configuration (canonical-model §3):
                 # null = unprovisioned (say so honestly); otherwise run
-                # the configured approach. gas-town is gated on the live
+                # the configured approach. gas-city is gated on the live
                 # radar check first — the two orchestration models are
                 # mutually exclusive.
                 prov = proj.get("provisioning")
                 if not prov:
                     s["status"] = "needs-run"
                     s["note"] = provision.unconfigured_note()
-                elif prov.get("approach") == "gas-town":
+                elif prov.get("approach") == "gas-city":
                     repo = proj.get("repo") or {}
                     connected = (_radar_check(repo.get("owner"),
                                              repo.get("repo"))[0] == "done")
-                    st, note = provision.check_gas_town(connected)
+                    st, note = provision.check_gas_city(connected)
                     s["status"], s["note"] = st, note
                 else:
                     st, note = provision.run(doc, proj, data_dir)

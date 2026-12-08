@@ -20,6 +20,8 @@ import libraryrepo
 import emitters
 import harnesses
 import provision
+import intel
+import radar
 import workflow
 import foreman
 from store import Store
@@ -71,7 +73,17 @@ def init(data_dir):
                 if s.get("id") == "radar-onboard":
                     s["name"] = next(nm for sid, nm in projects.CODE_REPO_STEPS
                                      if sid == "radar-onboard")
+                elif s.get("id") == "provisioning":
+                    s["name"] = next(nm for sid, nm in projects.CODE_REPO_STEPS
+                                     if sid == "provisioning")
             proj["steps"] = steps
+            # gas-city migration: Gas Town is redundant — Gas City (gc/bd,
+            # beads) supersedes it. Rename the approach on existing records
+            # (projects._clean_provisioning also accepts the legacy alias,
+            # so a project re-saved before this migration still normalizes).
+            prov = proj.get("provisioning")
+            if isinstance(prov, dict) and prov.get("approach") == "gas-town":
+                prov["approach"] = "gas-city"
             # project-contract migration: the dead loadout profile is gone
             # and every project now carries its harness selection + the
             # optional provisioning block (canonical-model §3)
@@ -330,6 +342,72 @@ def _route(method, path, body=None):
                                            repo.get("repo"))[0] == "done")
         return 200, provision.status_detail(_STORE.load(), proj, _DATA_DIR,
                                             connected)
+    if p.startswith("/projects/") and p.endswith("/radar/register") and m == "POST":
+        # the one-click "hey it's in issue radar now": locked, additive
+        # read-modify-write of Issue Radar's config.json under its own
+        # config lock (radar.register — contracts.md §2). The workbench
+        # store lock is NOT held across the write (network + radar lock);
+        # only the resulting flag update rides in the store.
+        pid = p[len("/projects/"):-len("/radar/register")]
+        doc = _STORE.load()
+        proj = doc["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        repo = proj.get("repo") or {}
+        try:
+            out = radar.register(doc, repo.get("owner"), repo.get("repo"))
+        except ValueError as e:
+            return 400, {"error": str(e)}
+
+        def mut(d):
+            p2 = d["projects"].get(pid)
+            if p2:
+                r = p2.setdefault("radar", {})
+                r["registered"] = True
+                p2["updated"] = time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _STORE.save(mut)
+        return 200, out
+    if p.startswith("/projects/") and p.endswith("/console") and m == "GET":
+        # the one-page project console: everything the console shows, in
+        # one fetch — project record, live-verified pipeline state, git +
+        # harness facts, bounded intel scan, Issue Radar registry/crews,
+        # and the provisioning detail. Read-only end to end.
+        pid = p[len("/projects/"):-len("/console")]
+        doc = _STORE.load()
+        proj = doc["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        repo = proj.get("repo") or {}
+        owner, name = repo.get("owner"), repo.get("repo")
+        st = projects.project_state(proj)
+        projects.verify_git_baseline_step(st["steps"], _STORE, proj)
+        projects.verify_radar_step(st["steps"], proj)
+        projects.verify_provisioning_step(st["steps"], _STORE, proj,
+                                          _DATA_DIR)
+        path = (proj.get("path") or "").strip()
+        rows = radar.connected_rows()
+        entry = projects._radar_entry(rows, owner, name)
+        status, note = projects._radar_check(owner, name)
+        connected = status == "done"
+        return 200, {
+            "project": proj,
+            "state": st,
+            "detect": projects.detect(path) if path else None,
+            "intel": intel.scan(path) if path else None,
+            "radar": {
+                "config_path": radar.config_path(),
+                "config_exists": os.path.exists(radar.config_path()),
+                "registry_present": bool(rows),
+                "connected": connected,
+                "status": status,
+                "note": note,
+                "entry": entry,
+                "crews": radar.list_crews(owner, name),
+            },
+            "provision": provision.status_detail(doc, proj, _DATA_DIR,
+                                                 connected),
+        }
     if p.startswith("/projects/") and p.endswith("/update") and m == "POST":
         pid = p[len("/projects/"):-len("/update")]
         try:

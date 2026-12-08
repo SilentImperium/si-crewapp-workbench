@@ -20,7 +20,9 @@ and [`docs/contracts.md`](docs/contracts.md) for external contracts.
 | `backend/libraryrepo.py` | the library as a created project: git repo, commit + push versioning |
 | `backend/harnesses.py` | custom harness CRUD (workbench config, not library; built-in ids unshadowable) |
 | `backend/emitters.py` | harness registry (built-ins + custom), per-harness emitters, plan/preview/run |
-| `backend/provision.py` | optional per-project provisioning: config-emit / aidlc / gas-town + live drift detection |
+| `backend/provision.py` | optional per-project provisioning: config-emit / aidlc / gas-city + live drift detection |
+| `backend/radar.py` | Issue Radar: one-click register (locked, additive, live-verified) + read-only crew discovery |
+| `backend/intel.py` | project intel: bounded inventory + ecosystem detection (AIDLC / beads / Gas City) |
 | `backend/foreman.py` | chat-driven operator: tool-calling loop over the route table |
 | `backend/mcp.py` | Foreman MCP: hand-rolled JSON-RPC 2.0 over NDJSON stdio (WS3) |
 | `backend/workflow.py` | durable DAG engine: trigger/llm/http/code/logic/human-approve (WS4) |
@@ -51,7 +53,7 @@ through each project's own loadout; each project picks its target
 harnesses (built-ins + custom harnesses in a registry — the UI and agents
 never hardcode them) and optionally its provisioning: `config-emit`
 (emit the harness config into the project), `aidlc` (deploy a scaffold
-from a per-project git/path source), or `gas-town` (guidance only, and
+from a per-project git/path source), or `gas-city` (guidance only, and
 only while NOT Issue Radar-connected). `null` provisioning =
 unprovisioned; the approach can be changed at any time. Everything
 provisioning- or setup-related is **live-verified** (hash drift
@@ -60,7 +62,9 @@ green.
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
 watching the repos (the workbench reads Issue Radar's registry live to
-verify a project's connection, and never writes it). The former bespoke
+verify a project's connection; its one write is one-click repo
+registration — locked, additive, live-verified, contracts.md §2). The
+former bespoke
 beads ledger/bridge/gate has been removed (see `PLAN.md`'s superseded
 banner for the history). The UI (Projects/Library/Settings tabs, project
 Config sub-tab, Settings harness manager), the MCP server, and the

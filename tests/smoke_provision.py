@@ -1,5 +1,5 @@
 """Smoke test: WS-C provisioning — config-emit (+ drift), aidlc (path +
-git sources), gas-town (radar gate + tooling tolerance). Run from repo
+git sources), gas-city (radar gate + toolchain tolerance). Run from repo
 root:  python tests/smoke_provision.py
 """
 import json
@@ -254,27 +254,32 @@ try:
           and "from git" in read(
               os.path.join(p_git, ".aidlc", "onboarding.md")))
 
-    # --- 4. gas-town: radar gate + tooling tolerance --------------------------
+    # --- 4. gas-city: radar gate + toolchain tolerance -------------------------
     p_gt = mkdir("gas")
-    st, _ = api.dispatch("POST", "/projects", {
+    st, proj = api.dispatch("POST", "/projects", {
         "name": "Gt Proj", "path": p_gt, "owner": "acme", "repo": "gt-repo",
+        # the legacy alias is accepted and normalized on write
         "provisioning": {"approach": "gas-town"}})
-    check("gas-town project created", st == 201)
+    check("gas-city project created (legacy alias normalized)",
+          st == 201 and proj["provisioning"]["approach"] == "gas-city",
+          str(proj)[:200])
 
-    # radar absent + gt/br absent -> tolerant needs-run (never a hard fail)
+    # radar absent + gc/bd absent -> honest "toolchain absent" needs-run
+    # (never a hard fail, never a fake green)
     provision.shutil.which = lambda n: None
     s = run("gt-proj")
-    check("run: gt/br absent -> tolerant needs-run",
-          s["status"] == "needs-run" and "Radar-off-tolerant" in s["note"],
-          str(s))
-    # radar absent + gt/br present + runnable -> done with guidance
+    check("run: gc/bd absent -> tolerant needs-run",
+          s["status"] == "needs-run"
+          and "Gas City toolchain absent" in s["note"]
+          and "Radar-off-tolerant" in s["note"], str(s))
+    # radar absent + gc/bd present + runnable -> done with rig guidance
     provision.shutil.which = lambda n: "C:/fake/" + n
     provision._tool_version = lambda n: (True, "%s v9.9" % n)
     s = run("gt-proj")
-    check("run: gt/br present -> done + rig guidance",
-          s["status"] == "done" and "gt rig add" in s["note"], str(s))
+    check("run: gc/bd present -> done + rig guidance",
+          s["status"] == "done" and "gc rig add" in s["note"], str(s))
     s = state("gt-proj")["provisioning"]
-    check("state: gas-town live-verified",
+    check("state: gas-city live-verified",
           s["status"] == "done", str(s))
     # radar CONNECTED -> mutually exclusive refusal (live gate)
     reg = os.path.join(CREW_HOME, "apps", "issue-radar", "data")
@@ -283,7 +288,7 @@ try:
         json.dump({"repos": [{"owner": "acme", "repo": "gt-repo",
                               "provider": "github"}]}, f)
     s = state("gt-proj")["provisioning"]
-    check("state: radar-connected -> gas-town refused (live)",
+    check("state: radar-connected -> gas-city refused (live)",
           s["status"] == "failed" and "mutually exclusive" in s["note"],
           str(s))
     s = run("gt-proj")

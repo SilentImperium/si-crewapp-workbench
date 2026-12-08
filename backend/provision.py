@@ -10,9 +10,10 @@ carries an approach plus per-approach config:
   (a git repo or a local path). Nothing is deployed unless the project
   opts in with a source; existing files the workbench did not deploy are
   never clobbered.
-- ``gas-town`` — gt/br rig + workspace verification. Only offered when
-  the project is NOT Issue Radar-connected (the two orchestration models
-  are mutually exclusive); Radar-off-tolerant when gt/br are absent.
+- ``gas-city`` — Gas City rig + workflow verification (``gc``/``bd``).
+  Only offered when the project is NOT Issue Radar-connected (the two
+  orchestration models are mutually exclusive); Radar-off-tolerant when
+  the toolchain is absent — never a fake green.
 
 Every entry point is doc-based: nothing here loads or saves the store
 (the lock is not reentrant — ``projects.run_step`` calls these inside a
@@ -48,7 +49,7 @@ def unconfigured_note():
     """Shared note for a project with no provisioning configured — the
     run and the live view must say the same thing."""
     return ("no provisioning configured — set an approach in the project's "
-            "Provisioning settings (config-emit | aidlc | gas-town), or "
+            "Provisioning settings (config-emit | aidlc | gas-city), or "
             "disable this step to finish setup without provisioning")
 
 
@@ -341,12 +342,35 @@ def check_aidlc(doc, proj, data_dir):
                        (src.get("kind") or "?")))
 
 
-# --- gas-town ---------------------------------------------------------------------
+# --- gas-city -------------------------------------------------------------------
+
+# What CreateProcess can actually run on Windows: PE files plus the
+# cmd.exe batch shims. npm-style installers drop an extension-less shim
+# next to the real ``.cmd``; a bare-name probe would pick the shim and
+# die with WinError 2 even though the tool runs fine.
+_RUNNABLE_EXTS = (".exe", ".cmd", ".bat", ".com")
+
+
+def resolve_cmd(name):
+    """A path CreateProcess can run for ``name``, or None when the tool
+    is absent. On Windows an extension-less shim match is upgraded to
+    its ``.cmd`` sibling when one exists. Read-only, no subprocess."""
+    p = shutil.which(name)
+    if not p:
+        return None
+    if (os.name == "nt"
+            and os.path.splitext(p)[1].lower() not in _RUNNABLE_EXTS):
+        return shutil.which(name + ".cmd") or p
+    return p
+
 
 def _tool_version(name):
     """(ok, output) for `<name> --version`; tolerant of odd CLIs."""
+    exe = resolve_cmd(name)
+    if not exe:
+        return False, "not found"
     try:
-        r = subprocess.run([name, "--version"], capture_output=True,
+        r = subprocess.run([exe, "--version"], capture_output=True,
                            text=True, timeout=_TOOL_TIMEOUT)
     except FileNotFoundError:
         return False, "not found"
@@ -358,71 +382,74 @@ def _tool_version(name):
     return r.returncode == 0, (out[0] if out else ("exit %d" % r.returncode))
 
 
-def check_gas_town(radar_connected):
-    """gas-town live status + the run itself (v1: gate + tooling +
-    guidance — the workbench never writes Gas Town's config, mirroring
-    the Issue Radar rule). Radar-connected → refused: the two
-    orchestration models are mutually exclusive. gt/br absent → not
-    fatal (Radar-off-tolerant). Returns (status, note)."""
+def check_gas_city(radar_connected):
+    """gas-city live status + the run itself (v1: gate + toolchain probe +
+    guidance — the workbench never writes Gas City's config, mirroring the
+    Issue Radar register-only rule). Radar-connected → refused: the two
+    orchestration models are mutually exclusive. gc/bd absent → honest
+    "toolchain absent", never a fake green (Radar-off-tolerant).
+    Returns (status, note)."""
     if radar_connected:
-        return "failed", ("gas-town is mutually exclusive with Issue "
+        return "failed", ("gas-city is mutually exclusive with Issue "
                           "Radar — this project is connected in Issue "
                           "Radar. Disconnect it there, or pick another "
                           "approach (config-emit / aidlc)")
-    gt, br = shutil.which("gt"), shutil.which("br")
-    if not gt or not br:
-        missing = [n for n, w in (("gt", gt), ("br", br)) if not w]
-        return "needs-run", ("Gas Town tooling not found (%s) — install "
-                             "it, or pick another approach. Not fatal: "
+    gc, bd = shutil.which("gc"), shutil.which("bd")
+    if not gc or not bd:
+        missing = [n for n, w in (("gc", gc), ("bd", bd)) if not w]
+        return "needs-run", ("Gas City toolchain absent (%s not on PATH) — "
+                             "install Gas City (gascity.com) to use this "
+                             "approach, or pick another one. Not fatal: "
                              "the workbench is Radar-off-tolerant."
                              % ", ".join(missing))
     oks = {}
-    for name in ("gt", "br"):
+    for name in ("gc", "bd"):
         ok, out = _tool_version(name)
         if not ok:
-            return "failed", ("%s is present but not runnable: %s" % (name, out))
+            return "failed", ("%s is present but not runnable: %s"
+                              % (name, out))
         oks[name] = out
-    return "done", ("gt/br present and runnable (%s; %s) — add this repo "
-                    "as a rig in your Gas Town town (gt rig add …); the "
-                    "workbench never writes Gas Town's config"
-                    % (oks["gt"], oks["br"]))
+    return "done", ("gc/bd present and runnable (%s; %s) — add this repo "
+                    "as a Gas City rig (gc rig add …) and sling work with "
+                    "`gc sling`; the workbench never writes Gas City's "
+                    "config" % (oks["gc"], oks["bd"]))
 
 
 # --- dispatch ---------------------------------------------------------------------
 
 def run(doc, proj, data_dir=None):
     """Run the project's configured provisioning approach. Returns
-    (status, note); status ∈ done | failed | needs-run. gas-town is
+    (status, note); status ∈ done | failed | needs-run. gas-city is
     handled by the caller (it needs the live radar gate)."""
     approach = (proj.get("provisioning") or {}).get("approach")
     if approach == "config-emit":
         return emit_config(doc, proj, data_dir)
     if approach == "aidlc":
         return deploy_aidlc(doc, proj, data_dir)
-    if approach == "gas-town":
-        raise ValueError("gas-town is gated on the live radar check — the "
-                         "caller must run check_gas_town()")
+    if approach == "gas-city":
+        raise ValueError("gas-city is gated on the live radar check — the "
+                         "caller must run check_gas_city()")
     raise ValueError("unknown provisioning approach: %r" % approach)
 
 
 def check(doc, proj, data_dir=None):
     """Read-only live status (drift detection) for the configured
-    approach. gas-town is handled by the caller. Returns
+    approach. gas-city is handled by the caller. Returns
     (status, note); status ∈ done | needs-run | failed."""
     approach = (proj.get("provisioning") or {}).get("approach")
     if approach == "config-emit":
         return check_config_emit(doc, proj, data_dir)
     if approach == "aidlc":
         return check_aidlc(doc, proj, data_dir)
-    if approach == "gas-town":
-        raise ValueError("gas-town is gated on the live radar check — the "
-                         "caller must use check_gas_town()")
+    if approach == "gas-city":
+        raise ValueError("gas-city is gated on the live radar check — the "
+                         "caller must use check_gas_city()")
     return "needs-run", unconfigured_note()
 
 
 def status_detail(doc, proj, data_dir=None, radar_connected=False):
     """What GET /projects/<id>/provision returns: the configured
-    approach + its live status. gas-town's radar gate is the caller's
+    approach + its live status. gas-city's radar gate is the caller's
     (``radar_connected``); nothing here raises — errors ride in the
     note."""
     out = {"project": proj.get("id"), "approach": None,
@@ -433,8 +460,8 @@ def status_detail(doc, proj, data_dir=None, radar_connected=False):
     out["approach"] = prov.get("approach")
     out["config"] = {k: v for k, v in prov.items() if k != "approach"}
     approach = prov.get("approach")
-    if approach == "gas-town":
-        status, note = check_gas_town(radar_connected)
+    if approach == "gas-city":
+        status, note = check_gas_city(radar_connected)
     else:
         try:
             status, note = check(doc, proj, data_dir)
