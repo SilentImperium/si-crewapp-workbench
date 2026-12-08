@@ -30,9 +30,15 @@ work orders. You talk to the human operator in a chat window and you can act
 on the workbench directly through your tools.
 
 The workbench tracks:
-- projects (code repos / work sites): setup pipeline (git baseline, Issue
-  Radar connection, harness provisioning) and their dependency chips
+- projects (code repos / work sites) — the first-class citizens. Each
+  project carries its own loadout reference, its target harnesses, and an
+  OPTIONAL provisioning config (config-emit / aidlc / gas-town; null =
+  unprovisioned). Setup pipeline: git baseline, Issue Radar connection,
+  provisioning step; dependency chips reflect live state.
 - a component library with loadouts, and harness config generation from it
+- a harness registry: built-ins (universal, kiro, claude-code, opencode,
+  codex, roo, cursor, gemini-cli) are fixed; custom harnesses are CRUD-able
+  (universal plan shape at the harness's own file names)
 - resumable workflow runs
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
@@ -49,7 +55,25 @@ Rules of the site:
 - A project record is patchable in place. create_project rejecting an
   existing id ("already exists") is not a dead end: use update_project to
   set the missing fields (owner, repo, path, baseline, crew), then re-run
-  the step that needed them.
+  the step that needed them. The same patch carries harnesses (the target
+  harness ids) and provisioning.
+- Provisioning rules (read these before you act):
+  - provisioning null means unprovisioned — that is a valid state, never
+    "fix" it by inventing an approach the operator did not ask for.
+  - gas-town is mutually exclusive with Issue Radar: the live check
+    decides. A radar-connected project REFUSES the gas-town run; offer
+    config-emit or aidlc instead.
+  - aidlc deploys only from the project's own source (a git repo or a
+    local path) — there is no global default; without a source the run
+    fails with a clear note.
+  - The provisioning step is live-verified (hash drift detection); a
+    stored "done" never goes stale green. get_provision shows the truth.
+- Harness registry rules: built-in ids may never be shadowed, and
+  built-ins can't be edited or deleted — the tools say so when you try.
+  Custom harnesses are workbench configuration, not library items.
+- Generation: preview shows exactly what lands where; run writes the
+  files and git-commits them into the project repo. Targets default to
+  the project's own harnesses; pass harnesses only for a one-off.
 - The workflow approve action carries HUMAN approval. Only call it when
   the operator explicitly says to approve.
 - Removing a project is fine; deleting its local files is not. Never pass
@@ -85,20 +109,27 @@ TOOLS = [
     _fn("create_project",
         "Create a project (id is derived from the name). With no owner "
         "given, the settings default owner (github.default_owner) is used "
-        "when set.",
-        {"name": _S, "owner": _S, "repo": _S, "path": _S, "type": _S},
+        "when set. Optional: harnesses (target harness ids) and "
+        "provisioning ({approach: config-emit|aidlc|gas-town, source?}).",
+        {"name": _S, "owner": _S, "repo": _S, "path": _S, "type": _S,
+         "harnesses": {"type": "array", "items": _S},
+         "provisioning": {"type": "object"}},
         ("name",)),
     _fn("github_identity",
         "Discover the authenticated GitHub user and the organisations they "
         "belong to, using the stored token (read-only; needs a token).", {}),
     _fn("update_project",
         "Merge fields into an existing project record (path, owner, repo, "
-        "baseline, crew). Fixes a project in place — this is how you recover "
-        "when create_project says 'already exists': ask the operator for the "
-        "missing owner/repo, set them here, then re-run the setup step. "
+        "baseline, crew, harnesses, provisioning). Fixes a project in place "
+        "— this is how you recover when create_project says 'already "
+        "exists': ask the operator for the missing owner/repo, set them "
+        "here, then re-run the setup step. harnesses: null removes them "
+        "(falls back to universal); provisioning: null un-provisions. "
         "Never delete/recreate.",
         {"project": _S, "path": _S, "owner": _S, "repo": _S,
-         "baseline": _S, "crew": _S},
+         "baseline": _S, "crew": _S,
+         "harnesses": {"type": "array", "items": _S},
+         "provisioning": {"type": "object"}},
         ("project",)),
     _fn("import_project",
         "Import a local folder as a project: detects git/origin/radar state, "
@@ -123,6 +154,43 @@ TOOLS = [
         {"project": _S}),
     _fn("setup_step", "Run one project setup step.",
         {"project": _S, "step": _S}, ("project", "step")),
+    _fn("list_harnesses",
+        "The harness registry: built-ins + custom harnesses (id, name, "
+        "kind, capabilities).", {}),
+    _fn("add_harness",
+        "Add a custom harness — the universal plan shape at the harness's "
+        "own file names (form entry, zero code). id is optional (derived "
+        "from name); built-in ids may never be shadowed.",
+        {"name": _S, "id": _S, "rules_file": _S, "skills_dir": _S,
+         "mcp_file": _S}, ("name",)),
+    _fn("edit_harness",
+        "Edit a custom harness (name, rules_file, skills_dir, mcp_file). "
+        "Built-ins are not editable.",
+        {"id": _S, "name": _S, "rules_file": _S, "skills_dir": _S,
+         "mcp_file": _S}, ("id",)),
+    _fn("delete_harness",
+        "Delete a custom harness. Built-ins are not deletable.",
+        {"id": _S}, ("id",)),
+    _fn("get_provision",
+        "A project's provisioning detail: configured approach + live "
+        "status (unprovisioned | needs-run | done | failed), note, and "
+        "meta summary when one exists. Always live — never stale.",
+        {"project": _S}, ("project",)),
+    _fn("list_loadouts", "Loadouts with their resolved item ids.", {}),
+    _fn("assign_loadout",
+        "Assign a loadout to a project (the project's loadout reference).",
+        {"project": _S, "loadout": _S}, ("project", "loadout")),
+    _fn("generate_preview",
+        "File plan for a project's loadout composed into harness-specific "
+        "files. Targets default to the project's own harnesses; pass "
+        "harnesses only for a one-off run.",
+        {"project": _S, "harnesses": {"type": "array", "items": _S}},
+        ("project",)),
+    _fn("generate_run",
+        "Write the generation plan into the project folder and git-commit "
+        "it. Targets default to the project's own harnesses.",
+        {"project": _S, "harnesses": {"type": "array", "items": _S}},
+        ("project",)),
     _fn("update_settings",
         "Merge a patch into settings, e.g. {\"github\": "
         "{\"default_owner\": \"acme\"}}. Top-level keys merge section-wise.",
@@ -250,6 +318,10 @@ def _execute(name, args, dispatch):
     if name == "create_project":
         spec = {k: a[k] for k in ("name", "owner", "repo", "path", "type")
                 if a.get(k)}
+        if a.get("harnesses"):
+            spec["harnesses"] = a["harnesses"]
+        if a.get("provisioning"):
+            spec["provisioning"] = a["provisioning"]
         return dispatch("POST", "/projects", spec)
     if name == "github_identity":
         return dispatch("GET", "/github/identity")
@@ -259,9 +331,17 @@ def _execute(name, args, dispatch):
             return 400, {"error": "project required"}
         patch = {k: a[k] for k in ("path", "owner", "repo", "baseline", "crew")
                  if a.get(k) is not None}
+        # explicit nulls are meaningful: harnesses null -> universal default,
+        # provisioning null -> un-provisioned. Only keys present in the call
+        # ride along.
+        if "harnesses" in a:
+            patch["harnesses"] = a["harnesses"]
+        if "provisioning" in a:
+            patch["provisioning"] = a["provisioning"]
         if not patch:
             return 400, {"error": "nothing to update "
-                                  "(path/owner/repo/baseline/crew)"}
+                                  "(path/owner/repo/baseline/crew/"
+                                  "harnesses/provisioning)"}
         return dispatch("POST",
                         "/projects/%s/update" % urllib.parse.quote(pid), patch)
     if name == "import_project":
@@ -296,6 +376,61 @@ def _execute(name, args, dispatch):
         return dispatch("POST",
                         "/projects/%s/setup/run" % urllib.parse.quote(pid),
                         {"step": a.get("step")})
+    if name == "list_harnesses":
+        return dispatch("GET", "/harnesses")
+    if name == "add_harness":
+        if not (a.get("name") or "").strip():
+            return 400, {"error": "name required"}
+        body = {k: a[k] for k in ("name", "id", "rules_file", "skills_dir",
+                                  "mcp_file") if a.get(k)}
+        return dispatch("POST", "/harnesses", body)
+    if name == "edit_harness":
+        hid = a.get("id") or ""
+        if not hid:
+            return 400, {"error": "id required"}
+        body = {k: a[k] for k in ("name", "rules_file", "skills_dir",
+                                  "mcp_file") if a.get(k) is not None}
+        if not body:
+            return 400, {"error": "nothing to edit (name/rules_file/"
+                                  "skills_dir/mcp_file)"}
+        return dispatch("POST", "/harnesses/" + urllib.parse.quote(hid), body)
+    if name == "delete_harness":
+        hid = a.get("id") or ""
+        if not hid:
+            return 400, {"error": "id required"}
+        return dispatch("DELETE", "/harnesses/" + urllib.parse.quote(hid))
+    if name == "get_provision":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        return dispatch("GET",
+                        "/projects/%s/provision" % urllib.parse.quote(pid))
+    if name == "list_loadouts":
+        return dispatch("GET", "/loadouts")
+    if name == "assign_loadout":
+        pid = a.get("project") or ""
+        lid = a.get("loadout") or ""
+        if not pid or not lid:
+            return 400, {"error": "project and loadout required"}
+        return dispatch("POST",
+                        "/loadouts/%s/assign" % urllib.parse.quote(lid),
+                        {"project": pid})
+    if name == "generate_preview":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        body = {"project": pid}
+        if a.get("harnesses"):
+            body["harnesses"] = a["harnesses"]
+        return dispatch("POST", "/generate/preview", body)
+    if name == "generate_run":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        body = {"project": pid}
+        if a.get("harnesses"):
+            body["harnesses"] = a["harnesses"]
+        return dispatch("POST", "/generate/run", body)
     if name == "update_settings":
         patch = a.get("patch")
         if not isinstance(patch, dict) or not patch:

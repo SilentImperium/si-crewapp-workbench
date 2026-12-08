@@ -82,3 +82,42 @@ newline-delimited JSON over stdin/stdout:
 not start, stop, restart, or configure it. Workflow LLM nodes call it; a
 down endpoint = the durable runtime's failure/re-run path (idempotent
 nodes, `backend/workflow.py`), not a workbench responsibility.
+
+## 5. Workbench MCP surface (Foreman)
+
+The workbench exposes itself to agents two ways, both over the **same
+route table** (`api.dispatch`) the UI forms use — one set of contracts,
+no side doors:
+
+- **MCP server** (`backend/mcp.py`): JSON-RPC 2.0 over NDJSON stdio
+  (`initialize`, `tools/list`, `tools/call`). Hand-rolled — the spawned
+  env is stdlib-only, so there is no `mcp`/`jsonrpc` package. Tool
+  groups: `projects.*`, `setup.*`, `harness.*`, `provision.status`,
+  `library.*`. A tool error (bad args, unknown id, 4xx) is returned as
+  `isError: true` with the error text — it never crashes the server.
+- **Foreman** (`backend/foreman.py`): the chat tab's tool-calling loop
+  against the configured provider (Settings → Workflow). It executes
+  tools by calling `api.dispatch` in-process; a provider that rejects
+  the tools parameter degrades the turn to plain chat instead of failing.
+
+Both surfaces may patch a project in place (`harnesses`, `provisioning`);
+explicit `null` is meaningful (null harnesses → universal default; null
+provisioning → un-provisioned). Neither surface ever writes Issue
+Radar's registry or Gas Town's config.
+
+## 6. Gas Town tooling (guidance only)
+
+The `gas-town` provisioning approach (canonical-model §3) is a **gate +
+tooling check + guidance** — the workbench never writes Gas Town's
+config, mirroring the Issue Radar rule (§2):
+
+- **Mutual exclusion (locked):** gas-town is only offered while the
+  project is NOT Issue Radar-connected. The live registry check decides
+  (`_radar_check`): a connected project **refuses** the run with a note
+  pointing at config-emit/aidlc instead.
+- **Radar-off-tolerant:** if `gt`/`br` are absent from PATH the status is
+  `needs-run` with an install note — never fatal, never an error.
+- **v1 writes nothing:** a successful check only reports the tool
+  versions and guidance ("add this repo as a rig in your Gas Town town
+  (`gt rig add …`)"). No `gt` CLI commands are invented or executed
+  beyond the version probes.

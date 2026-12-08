@@ -10,7 +10,7 @@ and [`docs/contracts.md`](docs/contracts.md) for external contracts.
 | Path | What |
 |---|---|
 | `app.json` | Kiro Crew app manifest (menu icon, UI entry, backend entry, proxy) |
-| `ui/index.mjs` | tab shell (Projects · Library · Settings) — zero deps |
+| `ui/index.mjs` | tab shell (Projects · Library · Settings); per-project sub-tabs overview/setup/**config**/generate/workflow; Settings carries the harness manager — zero deps |
 | `backend/main.py` | entry point: `--dev` (127.0.0.1 http) or `--gateway` (stdin/stdout, HMAC) |
 | `backend/api.py` | route table + handlers (pure functions over the store) |
 | `backend/projects.py` | project registry, import detection, setup pipeline, live Issue Radar verify |
@@ -46,11 +46,27 @@ Stdlib-only Python — no dependencies, runs in the gateway's scrubbed env.
 
 ## Status
 
-The workbench is project setup + harness provisioning + workflow
-orchestration. Issue execution is NOT here: issues live in Kiro Crew with
-Issue Radar watching the repos (the workbench reads Issue Radar's registry
-live to verify a project's connection, and never writes it). The former
-bespoke beads ledger/bridge/gate has been removed (see `PLAN.md`'s
-superseded banner for the history).
+**Projects are first-class citizens.** Global library items resolve
+through each project's own loadout; each project picks its target
+harnesses (built-ins + custom harnesses in a registry — the UI and agents
+never hardcode them) and optionally its provisioning: `config-emit`
+(emit the harness config into the project), `aidlc` (deploy a scaffold
+from a per-project git/path source), or `gas-town` (guidance only, and
+only while NOT Issue Radar-connected). `null` provisioning =
+unprovisioned; the approach can be changed at any time. Everything
+provisioning- or setup-related is **live-verified** (hash drift
+detection, live radar registry) — a stored "done" never goes stale
+green.
+
+Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
+watching the repos (the workbench reads Issue Radar's registry live to
+verify a project's connection, and never writes it). The former bespoke
+beads ledger/bridge/gate has been removed (see `PLAN.md`'s superseded
+banner for the history). The UI (Projects/Library/Settings tabs, project
+Config sub-tab, Settings harness manager), the MCP server, and the
+Foreman all drive one route table — see
+[`docs/canonical-model.md`](docs/canonical-model.md) §7–8 and
+[`docs/contracts.md`](docs/contracts.md) §5–6.
+
 Remaining: real-mode PKCE token exchange (needs a GitHub OAuth App client
 id in `settings.github.client_id`).

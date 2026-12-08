@@ -27,6 +27,12 @@ TOOLS = {
     "projects.get": ("GET", lambda a: "/projects/" + a["id"], None),
     "projects.create": ("POST", "/projects", "raw"),
     "projects.import": ("POST", "/projects/import", "raw"),
+    "projects.update": ("POST",
+                        lambda a: "/projects/%s/update" % a["id"],
+                        lambda a: {k: v for k, v in a.items() if k != "id"}),
+    "projects.remove": ("POST",
+                        lambda a: "/projects/%s/remove" % a["id"],
+                        lambda a: {"delete_files": bool(a.get("delete_files"))}),
     "projects.state": ("GET", lambda a: "/projects/" + a["id"] + "/state",
                        None),
     "projects.verify": ("GET", lambda a: "/projects/" + a["id"] + "/state",
@@ -39,6 +45,17 @@ TOOLS = {
     "setup.step.enable": ("POST",
                           lambda a: "/projects/%s/setup/enable" % a["id"],
                           "raw"),
+    # harness registry (built-ins + custom harnesses)
+    "harness.list": ("GET", "/harnesses", None),
+    "harness.get": ("GET", lambda a: "/harnesses/" + a["id"], None),
+    "harness.add": ("POST", "/harnesses", "raw"),
+    "harness.update": ("POST", lambda a: "/harnesses/" + a["id"],
+                       lambda a: {k: v for k, v in a.items() if k != "id"}),
+    "harness.delete": ("DELETE", lambda a: "/harnesses/" + a["id"], None),
+    # provisioning (optional per-project configuration)
+    "provision.status": ("GET",
+                         lambda a: "/projects/" + a["id"] + "/provision",
+                         None),
     # library
     "library.items.list": ("GET", "/library/items", None),
     "library.items.add": ("POST", "/library/items", "raw"),
@@ -66,9 +83,76 @@ TOOLS = {
 SCHEMA_HINTS = {
     "projects.create": {"name": "str", "path": "str", "owner": "str",
                         "repo": "str", "crew": "str", "radar": "bool"},
+    "projects.update": {"path": "str", "owner": "str", "repo": "str",
+                        "baseline": "str", "crew": "str",
+                        "harnesses": ["str"],
+                        "provisioning": "object or null (null = un-provision)"},
+    "projects.remove": {"delete_files": "bool"},
     "library.items.add": {"type": "rules|skills|agents|mcp|prompts|hooks",
                           "name": "str", "content": {"inline": "str"}},
     "library.repo.create": {"owner": "str", "repo": "str"},
+    "harness.add": {"name": "str", "id": "str (optional — derived from name)",
+                    "rules_file": "str", "skills_dir": "str",
+                    "mcp_file": "str"},
+    "harness.update": {"name": "str", "rules_file": "str",
+                       "skills_dir": "str", "mcp_file": "str"},
+}
+
+# Human/agent-readable descriptions (the generic fallback names the tool).
+TOOL_DESC = {
+    "projects.list": "All projects (ids, names, paths).",
+    "projects.get": "One project's full record (loadout, harnesses, "
+                    "provisioning, steps).",
+    "projects.create": "Create a project. Optional: loadout ref, harnesses "
+                       "(target harness ids), provisioning "
+                       "{approach: config-emit|aidlc|gas-town, source?}.",
+    "projects.import": "Import a local folder as a project (git/radar "
+                       "detection).",
+    "projects.update": "Patch a project in place: path/owner/repo/baseline/"
+                       "crew, harnesses (target harness ids), or provisioning "
+                       "(null removes it — un-provisioned).",
+    "projects.remove": "Remove a project; delete_files=true also wipes the "
+                       "local folder (irreversible — explicit instruction "
+                       "only).",
+    "projects.state": "Live setup status: chips (repo/radar/harnesses) + "
+                      "live-verified steps.",
+    "projects.verify": "Same as projects.state — everything is live-verified.",
+    "setup.status": "Setup steps with live status.",
+    "setup.run": "Run one setup step (git-baseline | radar-onboard | "
+                 "provisioning).",
+    "setup.step.enable": "Enable/disable one setup step.",
+    "harness.list": "The harness registry: built-ins + custom harnesses "
+                    "(id, name, kind, capabilities, config).",
+    "harness.get": "One custom harness record.",
+    "harness.add": "Add a custom harness (universal plan shape at your own "
+                   "file names — form entry, zero code). Built-in ids may "
+                   "never be shadowed.",
+    "harness.update": "Edit a custom harness (name, rules_file, skills_dir, "
+                      "mcp_file). Built-ins are not editable.",
+    "harness.delete": "Delete a custom harness. Built-ins are not "
+                      "deletable.",
+    "provision.status": "Provisioning detail: configured approach + live "
+                       "status (unprovisioned | needs-run | done | failed), "
+                       "note, and meta summary when one exists.",
+    "library.items.list": "Library items (the six canonical types).",
+    "library.items.add": "Add a library item (global — items are never "
+                         "per-project).",
+    "library.items.edit": "Edit a library item.",
+    "library.items.delete": "Delete a library item.",
+    "library.loadouts.list": "Loadouts with resolved item ids.",
+    "library.loadouts.get": "One loadout with resolved item ids.",
+    "library.loadouts.create": "Create a loadout (includes/excludes).",
+    "library.loadouts.update": "Update a loadout.",
+    "library.loadouts.assign": "Assign a loadout to a project "
+                               "(body: {project}).",
+    "library.repo.status": "Library git repo status.",
+    "library.repo.create": "Create the library git repo (GitHub + local).",
+    "library.repo.sync": "Manual library re-sync (commit + push).",
+    "library.generate.preview": "File plan for a project's loadout → target "
+                                "harnesses (defaults to the project's own "
+                                "harnesses; body: {project, harnesses?}).",
+    "library.generate.run": "Write the plan into the project and git-commit "
+                            "it (body: {project, harnesses?}).",
 }
 
 
@@ -77,7 +161,7 @@ def _tools_list():
     for name, spec in TOOLS.items():
         out.append({
             "name": name,
-            "description": "si-workbench tool: %s" % name,
+            "description": TOOL_DESC.get(name, "si-workbench tool: %s" % name),
             "inputSchema": {"type": "object",
                             "properties": SCHEMA_HINTS.get(name, {}),
                             "additionalProperties": True},
@@ -90,12 +174,15 @@ def _tools_call(name, args):
     if not spec:
         return False, {"error": "unknown tool: %s" % name}
     method, path_spec, body_spec = spec
-    path = path_spec(args) if callable(path_spec) else path_spec
-    body = args if body_spec == "raw" else \
-        (body_spec(args) if callable(body_spec) else None)
     try:
+        path = path_spec(args) if callable(path_spec) else path_spec
+        body = args if body_spec == "raw" else \
+            (body_spec(args) if callable(body_spec) else None)
         status, payload = api.dispatch(method, path, body)
         return status < 300, payload
+    except (KeyError, TypeError) as e:
+        # bad arguments (e.g. a missing id) are a tool error, never a crash
+        return False, {"error": "bad arguments for %s: %s" % (name, e)}
     except ValueError as e:
         return False, {"error": str(e)}
 

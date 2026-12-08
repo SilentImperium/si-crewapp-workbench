@@ -14,6 +14,7 @@ lives in Kiro Crew (Issue Radar), not in the workbench.
   "projects":  { "<pid>": { /* §3 */ } },
   "workflow_runs": { "<run id>": { /* durable DAG runs, backend/workflow.py */ } },
   "library":   { "items": {}, "loadouts": {}, "repo": { /* §2.3 */ } },  // §2
+  "harnesses": { "<hid>": { /* §7 custom harness records */ } },
   "chat":      { "messages": [] },   // foreman conversation (OpenAI message shape)
   "oauth":     { /* transient PKCE pending state, cleared on completion */ }
 }
@@ -215,3 +216,71 @@ first.
   // "workflow": { "model", "infer" } appears once set in Settings
 }
 ```
+
+## 7. Harness registry
+
+Generation targets are **harnesses**, resolved from a registry — never a
+hardcoded list in the UI or an agent. Two kinds share one shape:
+
+```jsonc
+// GET /harnesses → [ spec, … ] (built-ins first, then custom, id-sorted)
+{
+  "id": "kiro",
+  "name": "Kiro",
+  "kind": "builtin" | "custom",
+  "capabilities": {                  // per canonical item type:
+    "rules":  { "support": "native" | "degraded" | "unsupported",
+                "path": ".kiro/steering/<id>.md", "notes": "" },
+    // prompts, skills, agents, mcp, hooks …
+  },
+  "config": { … }                    // custom harnesses only: file names
+}
+```
+
+- **Built-ins (fixed, 8):** `universal`, `kiro`, `claude-code`,
+  `opencode`, `codex`, `roo`, `cursor`, `gemini-cli`. Their specs live in
+  `backend/emitters.py` (`BUILTINS`); built-in ids may **never** be
+  shadowed by a custom harness, and built-ins can't be edited or deleted
+  (the routes refuse with 400).
+- **Custom harnesses** live in `doc.harnesses` (store, *not* the library —
+  they are workbench configuration):
+
+  ```jsonc
+  { "id": "my-tool", "name": "My Tool",
+    "rules_file": "MYTOOL.md",   // default <ID>.MD (dashes → dots, upper)
+    "skills_dir": ".agents/skills",  // default
+    "mcp_file": "mcp.json",          // default
+    "created": "…", "updated": "…" }
+  ```
+
+  A custom harness is the **universal plan shape at its own file names** —
+  form entry, zero code. `capabilities` is derived from the three file
+  names (rules/prompts/mcp native, skills native, agents/hooks degraded).
+- **Routes:** `GET /harnesses` (registry), `POST /harnesses` (add; id
+  optional, derived from name), `GET|POST|DELETE /harnesses/<id>` (custom
+  only). **MCP:** `harness.*`. **Foreman:** `list_harnesses`,
+  `add_harness`, `edit_harness`, `delete_harness`.
+- Project `harnesses` (§3) select from this registry; create/update
+  validate ids against it (fail fast, never at generation time).
+
+## 8. Agent surfaces (MCP + Foreman)
+
+Two agent surfaces drive **the same route table** the UI forms use —
+`api.dispatch` in-process — so there is exactly one set of contracts:
+
+- **MCP** (`backend/mcp.py`): hand-rolled JSON-RPC 2.0 over NDJSON stdio
+  (stdlib-only env — no `mcp` package). Tool groups: `projects.*`
+  (incl. `update`/`remove`), `setup.*`, `harness.*`, `provision.status`,
+  `library.*` (items/loadouts/repo/generate). Bad arguments are tool
+  errors, never a server crash.
+- **Foreman** (`backend/foreman.py`): the chat tab's tool-calling loop
+  over the same dispatch. Beyond the UI's capabilities it carries the
+  first-class-citizen fields (`update_project` patches `harnesses` and
+  `provisioning`; explicit `null` passes through — null harnesses fall
+  back to universal, null provisioning un-provisions), plus
+  `list_harnesses`/`add_harness`/`edit_harness`/`delete_harness`,
+  `get_provision`, `list_loadouts`/`assign_loadout`, and
+  `generate_preview`/`generate_run`.
+
+The Foreman runs on local inference and never manages the inference
+server (contracts.md §4).
