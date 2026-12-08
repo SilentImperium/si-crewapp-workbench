@@ -427,6 +427,7 @@ function style() {
     .siwb .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 10px; font-size: 13px; animation: siwb-fade-up .3s ease both; }
     .siwb .banner.error { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.45); color: #fca5a5; box-shadow: 0 0 14px rgba(248,113,113,.18); }
     .siwb .banner.ok { background: rgba(74,222,128,.1); border: 1px solid rgba(74,222,128,.45); color: #86efac; box-shadow: 0 0 14px rgba(74,222,128,.18); }
+    .siwb .banner.warn { background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.45); color: #fcd34d; box-shadow: 0 0 14px rgba(251,191,36,.18); }
     .siwb pre {
       background: rgba(5,7,18,.72); border: 1px solid rgba(34,211,238,.22);
       padding: 10px; border-radius: 8px; overflow: auto; max-height: 400px;
@@ -615,6 +616,7 @@ function style() {
     .siwb .pdot { width: 8px; height: 8px; border-radius: 50%; background: rgba(148,163,184,.25); }
     .siwb .pdot.done { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,.6); }
     .siwb .pdot.failed { background: #f87171; box-shadow: 0 0 6px rgba(248,113,113,.6); }
+    .siwb .pdot.skipped { background: transparent; border: 1px dashed rgba(148,163,184,.55); box-shadow: none; }
     .siwb .psect {
       display: flex; align-items: center; gap: 8px; margin: 14px 0 0;
       font-size: 11px; font-weight: 700; letter-spacing: .14em;
@@ -828,6 +830,15 @@ function doneSteps(p) {
   return p.steps.filter((s) => s.status === "done").length;
 }
 
+// "Setup complete" = every ENABLED step is done. A disabled step is an
+// explicit skip (e.g. the WS2 provisioning placeholder) and must not hold
+// the project hostage forever. A project with no enabled steps is never
+// "complete" — nothing is actually set up.
+function setupComplete(p) {
+  const enabled = p.steps.filter((s) => s.enabled !== false);
+  return enabled.length > 0 && enabled.every((s) => s.status === "done");
+}
+
 function projectList(ps) {
   if (!ps.length) return projectsEmpty();
   const q = state.projQuery.trim().toLowerCase();
@@ -837,9 +848,9 @@ function projectList(ps) {
         [p.repo.owner, p.repo.repo].filter(Boolean).join("/")].join(" ").toLowerCase();
       if (!hay.includes(q)) return false;
     }
-    const done = doneSteps(p);
-    if (state.projFilter === "setup" && done === p.steps.length) return false;
-    if (state.projFilter === "done" && done !== p.steps.length) return false;
+    const complete = setupComplete(p);
+    if (state.projFilter === "setup" && complete) return false;
+    if (state.projFilter === "done" && !complete) return false;
     if (state.projFilter === "radar-off" && p.radar.registered) return false;
     return true;
   }).sort(sortProjects);
@@ -869,8 +880,8 @@ function projectGrid(items) {
   if (state.projFilter !== "all") return grid(items);
   const out = h("div", {});
   const pinned = items.filter((p) => p.pinned);
-  const attention = items.filter((p) => !p.pinned && doneSteps(p) < p.steps.length);
-  const rest = items.filter((p) => !p.pinned && doneSteps(p) === p.steps.length);
+  const attention = items.filter((p) => !p.pinned && !setupComplete(p));
+  const rest = items.filter((p) => !p.pinned && setupComplete(p));
   if (pinned.length)
     out.append(h("div", { class: "psect" }, "📌 pinned"), grid(pinned));
   if (attention.length)
@@ -884,8 +895,10 @@ function projectGrid(items) {
 }
 
 function projectCard(p) {
-  const done = doneSteps(p);
-  const total = p.steps.length;
+  const enabled = p.steps.filter((s) => s.enabled !== false);
+  const done = enabled.filter((s) => s.status === "done").length;
+  const total = enabled.length;
+  const skipped = p.steps.length - total;
   const repo = [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "no repo";
   return h("div", {
     class: "projcard" + (p.pinned ? " pinned" : ""),
@@ -905,13 +918,15 @@ function projectCard(p) {
         p.radar.registered ? "radar on" : "radar off")),
     h("div", { class: "pstrip" },
       h("div", { class: "pbarrow" },
-        h("span", { class: "pcount" }, done + "/" + total),
+        h("span", { class: "pcount" },
+          done + "/" + total + (skipped ? " · " + skipped + " skipped" : "")),
         progressBar(done, total)),
       h("div", { class: "pdots" }, p.steps.map((s) =>
         h("span", {
-          class: "pdot " + (s.status === "done" ? "done"
+          class: "pdot " + (s.enabled === false ? "skipped"
+                   : s.status === "done" ? "done"
                    : s.status === "failed" ? "failed" : "todo"),
-          title: s.name + " — " + s.status,
+          title: s.name + " — " + (s.enabled === false ? "skipped" : s.status),
         })))),
     h("div", { class: "projupd muted" }, "updated " + shortTs(p.updated || p.created)));
 }
@@ -948,7 +963,9 @@ function progressBar(done, total) {
 /** Dense table mode: star column + mini progress bar per row. */
 function projectTable(ps) {
   const row = (p) => {
-    const done = doneSteps(p);
+    const enabled = p.steps.filter((s) => s.enabled !== false);
+    const done = enabled.filter((s) => s.status === "done").length;
+    const total = enabled.length;
     return h("tr", {
       class: "click",
       tabindex: "0",
@@ -965,10 +982,10 @@ function projectTable(ps) {
       h("td", {}, h("span", { class: "chip " + (p.radar.registered ? "green" : "dim") },
         p.radar.registered ? "radar on" : "radar off")),
       h("td", {}, h("span", { class: "tblsetup" },
-        h("span", { class: "chip " + (done === p.steps.length ? "green"
+        h("span", { class: "chip " + (setupComplete(p) ? "green"
                    : done ? "amber" : "dim") },
-          done + "/" + p.steps.length),
-        progressBar(done, p.steps.length))),
+          done + "/" + total),
+        progressBar(done, total))),
       h("td", { class: "muted" }, shortTs(p.updated || p.created)));
   };
   return h("div", { class: "card tblwrap" },
@@ -1127,16 +1144,25 @@ function pipelineView(steps, pid) {
       const out = await api(`/projects/${pid}/setup/run`,
         { method: "POST", body: { step: s.id } });
       render();
-      // a 200 with a failed step is still a failure the user must see —
-      // banner the notes, not just HTTP errors
-      const failed = (out || []).filter((r) => r.status === "failed");
+      // Banner the REAL outcome, not just the HTTP status: a step that
+      // didn't reach "done" (e.g. the WS2 provisioning placeholder) must
+      // never masquerade as a green success.
+      const results = out || [];
+      const failed = results.filter((r) => r.status === "failed");
       if (failed.length) {
         banner(failed.map((r) => r.id + ": " + (r.note || "failed")).join(" · "));
-      } else {
-        const notes = (out || []).filter((r) => r.note);
-        if (notes.length) {
-          banner(notes.map((r) => r.id + ": " + r.note).join(" · "), "ok");
-        }
+        return;
+      }
+      const stalled = results.filter((r) => r.status !== "done" && r.note);
+      if (stalled.length) {
+        // ran but didn't complete (placeholder / needs a follow-up) —
+        // amber, deliberately not green
+        banner(stalled.map((r) => r.id + ": " + r.note).join(" · "), "warn");
+        return;
+      }
+      const notes = results.filter((r) => r.status === "done" && r.note);
+      if (notes.length) {
+        banner(notes.map((r) => r.id + ": " + r.note).join(" · "), "ok");
       }
     } catch (e) { banner(e.message); }
   };
@@ -1149,16 +1175,18 @@ function pipelineView(steps, pid) {
   };
   return h("div", { class: "pipeline" }, steps.map((s, i) => {
     const enabled = s.enabled !== false;
-    return h("div", { class: "pstep st-" + s.status },
+    return h("div", { class: "pstep st-" + (enabled ? s.status : "disabled") },
       h("span", { class: "pdot", "aria-hidden": "true" }),
       h("div", { class: "pbody" },
         h("div", { class: "prow" },
           h("span", { class: "pnum" }, String(i + 1)),
           h("span", { class: "pname" }, s.name || s.id),
           h("span", { class: "pidmono" }, s.id),
-          h("span", { class: "chip " + chipCls(s.status) }, s.status),
-          !enabled ? h("span", { class: "chip dim", title: "step toggled off" },
-            "off") : null),
+          enabled
+            ? h("span", { class: "chip " + chipCls(s.status) }, s.status)
+            : h("span", { class: "chip dim",
+                title: "step toggled off — skipped, doesn't block setup" },
+              "skipped")),
         s.note ? h("div", { class: "pnote" }, s.note) : null),
       pid ? h("div", { class: "pacts btnrow" },
         h("button", { onclick: runStep(s) }, "run"),

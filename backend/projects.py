@@ -494,7 +494,9 @@ def project_state(project):
         chips["harnesses"] = "amber"
     return {"id": project["id"], "chips": chips,
             "steps": [{"id": s["id"], "status": s["status"],
-                       "note": s.get("note")} for s in project["steps"]],
+                       "note": s.get("note"),
+                       "enabled": s.get("enabled", True)}
+                      for s in project["steps"]],
             "frontier": None,   # filled by the ledger (WS1 1b)
             "updated": project.get("updated")}
 
@@ -608,8 +610,14 @@ def run_step(store, pid, step_id=None):
                 doc["beads"].setdefault(pid, {})   # factory ledger namespace
                 s["status"] = "done"
             elif s["id"] == "provisioning":
+                # WS2 placeholder: config-emit isn't wired yet, so there is
+                # genuinely nothing to provision. Never fake progress — say
+                # what's up. Disabling the step lets the project count as
+                # setup-complete until WS2 lands.
                 s["status"] = "needs-run"
-                s["note"] = "config-emit lands in WS2"
+                s["note"] = ("placeholder — config-emit lands in WS2, so "
+                             "there's nothing to provision yet. Disable this "
+                             "step to finish setup for now (or wait for WS2).")
             else:
                 s["status"] = "failed"
                 s["note"] = "unknown step: %s" % s["id"]
