@@ -261,6 +261,53 @@ try:
         check("ensure_crew: missing owner/repo -> ValueError",
               "owner and repo are required" in str(e), str(e))
 
+    # --- 6c. retirement fidelity: retired crews leave the live list -----------
+    # Radar's retire route keeps the record (DELETE /crew retires; the record
+    # survives) but its crew view lists non-retired crews only — mirror that.
+    def retire(crew_id):
+        path = os.path.join(RADAR_DATA, "repos", "acme", "crewproj",
+                            "crews", crew_id + ".json")
+        with open(path, "r", encoding="utf-8") as f:
+            rec = json.load(f)
+        rec["enabled"] = False
+        rec["retired_at"] = "2026-12-08T08:18:51.139332Z"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(rec, f, indent=2)
+
+    retire(c1["id"])
+    check("retired: list_crews hides retired records by default",
+          len(radar.list_crews("acme", "crewproj")) == 1,
+          str(radar.list_crews("acme", "crewproj")))
+    check("retired: include_retired=True shows it; count is honest",
+          len(radar.list_crews("acme", "crewproj", include_retired=True)) == 2
+          and radar.retired_crew_count("acme", "crewproj") == 1)
+    # a live crew still present -> ensure_crew reuses it, never the retired one
+    c5 = radar.ensure_crew("acme", "crewproj", "")
+    check("retired: ensure_crew reuses the live crew, not the retired",
+          c5.get("action") == "already" and c5.get("id") != c1["id"],
+          str(c5)[:200])
+    # a preferred name held only by a RETIRED crew refuses honestly — the
+    # name is still taken (Radar's taken_names rule includes retired crews)
+    try:
+        radar.ensure_crew("acme", "crewproj", c1["name"])
+        check("retired: preferred name held by retired crew -> ValueError",
+              False)
+    except ValueError as e:
+        check("retired: preferred name held by retired crew -> ValueError",
+              "already exists" in str(e), str(e))
+    # retire the last live crew -> a re-run stands a FRESH one up (the exact
+    # user case: retire everything, re-run, expect a working crew again)
+    retire(c4["id"])
+    check("retired: all retired -> live list empty, count 2",
+          radar.list_crews("acme", "crewproj") == []
+          and radar.retired_crew_count("acme", "crewproj") == 2)
+    c6 = radar.ensure_crew("acme", "crewproj", "")
+    check("retired: re-run after retiring all creates a fresh crew",
+          c6.get("action") == "created" and c6.get("id") != c1["id"]
+          and c6.get("id") != c4["id"] and c6.get("name") not in
+          (c1["name"], c4["name"]) and c6.get("name") in
+          radar._CREW_NAME_POOL, str(c6)[:200])
+
     # --- 7. console route: one fetch, everything on the page ------------------
     # re-establish the connected row (sections 3-5 rewrote the config)
     write_cfg({"repos": [{"owner": "acme", "repo": "widget",

@@ -293,11 +293,9 @@ def register(doc, owner, repo, lock_timeout=_LOCK_TIMEOUT):
 
 # --- read-only crew discovery ---------------------------------------------------
 
-def list_crews(owner, repo):
-    """Read-only: the crews Issue Radar runs on ``owner/repo`` —
-    ``<data>/repos/<owner>/<repo>/crews/*.json`` with ids matching the
-    crew-id shape. Never writes; absent app/dir/config = [] (never an
-    error)."""
+def _read_crew_records(owner, repo):
+    """Every well-shaped crew record for ``owner/repo`` — retired included
+    — as plain dicts. Never writes; absent app/dir = [] (never an error)."""
     owner = (owner or "").strip()
     repo = (repo or "").strip()
     if not owner or not repo:
@@ -331,8 +329,32 @@ def list_crews(owner, repo):
             "model": rec.get("model") or "",
             "enabled": rec.get("enabled", True),
             "max_open": rec.get("max_open"),
+            "retired_at": rec.get("retired_at"),
         })
     return out
+
+
+def list_crews(owner, repo, include_retired=False):
+    """Read-only: the crews Issue Radar runs on ``owner/repo``.
+
+    Live (non-retired) crews only by default — Issue Radar's own crew view
+    lists "non-retired crews" (crew_routes' ``_handle_crews_list``). Radar's
+    retire route keeps the record on disk (DELETE /crew retires; the record
+    survives), so retired records are visible here only via
+    ``include_retired=True`` or :func:`retired_crew_count`. Never writes;
+    absent app/dir = [] (never an error)."""
+    recs = _read_crew_records(owner, repo)
+    if include_retired:
+        return recs
+    return [c for c in recs if not c.get("retired_at")]
+
+
+def retired_crew_count(owner, repo):
+    """Read-only: how many RETIRED crew records Issue Radar keeps for
+    ``owner/repo``. list_crews hides them (as Radar's own crew list does);
+    this is the honest count for the console's note."""
+    return sum(1 for c in _read_crew_records(owner, repo)
+               if c.get("retired_at"))
 
 
 # --- crew provisioning (mirrors Issue Radar's create_crew) ----------------------
@@ -617,13 +639,16 @@ def create_crew(owner, repo, name=None):
 
 
 def ensure_crew(owner, repo, preferred_name=""):
-    """Ensure owner/repo has a crew Issue Radar can run. Idempotent:
-    - preferred_name matches an existing crew -> reuse it
-    - crews already exist and no preferred_name -> reuse the first
+    """Ensure owner/repo has a LIVE crew Issue Radar can run. Idempotent:
+    - preferred_name matches an existing live crew -> reuse it
+    - live crews already exist and no preferred_name -> reuse the first
     - otherwise create one (preferred_name, else an unused pool name)
-    Returns {"ok", "owner", "repo", "id", "name", "action", "verified",
-    "note"} with action "created" or "already". Raises ValueError on
-    refusal. Never removes or edits an existing crew."""
+    Retired crews are never reused: a retired crew does not work issues, so
+    a repo whose crews were all retired gets a fresh one on the next run —
+    its next unused pool name (retired records still hold names, as in
+    Radar). Returns {"ok", "owner", "repo", "id", "name", "action",
+    "verified", "note"} with action "created" or "already". Raises
+    ValueError on refusal. Never removes or edits an existing crew."""
     owner = (owner or "").strip()
     repo = (repo or "").strip()
     preferred_name = (preferred_name or "").strip()

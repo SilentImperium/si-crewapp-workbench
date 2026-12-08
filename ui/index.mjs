@@ -1269,6 +1269,14 @@ function radarCard(pid, c) {
     h("div", { class: "kv" },
       h("span", { class: "k" }, "crews"),
       h("span", { class: "v" }, String(crews.length))),
+    (r.retired_crews
+      ? h("div", { class: "kv" },
+          h("span", { class: "k" }, "retired"),
+          h("span", { class: "v" },
+            h("span", { class: "muted" },
+              String(r.retired_crews) + " retired crew record(s) kept by "
+              + "Issue Radar — hidden here, as in Radar's own crew list")))
+      : null),
     crews.length
       ? h("div", { class: "tblwrap" },
           h("table", {},

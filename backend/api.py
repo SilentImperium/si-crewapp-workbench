@@ -421,6 +421,7 @@ def _route(method, path, body=None):
                 "note": note,
                 "entry": entry,
                 "crews": radar.list_crews(owner, name),
+                "retired_crews": radar.retired_crew_count(owner, name),
             },
             "provision": provision.status_detail(doc, proj, _DATA_DIR,
                                                  connected),
