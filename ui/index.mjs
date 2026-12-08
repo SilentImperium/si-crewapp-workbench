@@ -24,7 +24,7 @@ try {
 } catch {}
 let scrollMemoTimer = null;
 const state = {
-  tab: "projects", project: null, subtab: "overview",
+  tab: "projects", project: null,
   libtab: "items",              // library sub-tab: "items" | "loadouts"
   projForm: null,            // null | "new" | "import" — form sub-view
   projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
@@ -188,312 +188,396 @@ function style() {
   if (document.getElementById("si-style")) return;
   const s = document.createElement("style");
   s.id = "si-style";
-  // SI neon theme (matches the app family) — scoped siwb-* so it never
-  // collides with the host's own CSS.
+  // SI console theme (WS3) — a dense ink-navy project console. Flat
+  // surfaces, hairline borders, status pills, brass accent; scoped .siwb
+  // so it never collides with the host's own CSS.
   s.textContent = `
-    @keyframes siwb-fade-up {
-      from { opacity: 0; transform: translateY(12px); }
-      to   { opacity: 1; transform: translateY(0); }
-    }
+    /* --- design tokens ------------------------------------------------- */
     .siwb {
+      --ink: #0E1420;
+      --panel: #131A2A;
+      --panel2: #0D1322;
+      --line: #243049;
+      --line2: #1B2436;
+      --text: #DDE5F2;
+      --muted: #7C8AA5;
+      --ok: #3FB950;
+      --attn: #D29922;
+      --bad: #F85149;
+      --brass: #D4A24E;
+      --mono: ui-monospace, "Cascadia Code", Consolas, "Liberation Mono", monospace;
       height: 100%;
       box-sizing: border-box;
-      display: flex; flex-direction: column; gap: 0;
-      background-color: #05060f;
-      background-image:
-        radial-gradient(1200px 620px at 18% -8%, rgba(34,211,238,.16), transparent 62%),
-        radial-gradient(1000px 520px at 92% 2%, rgba(168,85,247,.16), transparent 62%),
-        radial-gradient(900px 460px at 50% 118%, rgba(52,211,153,.10), transparent 60%),
-        linear-gradient(rgba(34,211,238,.05) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(34,211,238,.05) 1px, transparent 1px);
-      background-size: auto, auto, auto, 44px 44px, 44px 44px;
-      color: #e2e8f0;
-      font: 14px/1.5 system-ui, sans-serif;
-      padding: 18px;
+      display: flex; flex-direction: column;
+      background: var(--ink);
+      color: var(--text);
+      font: 13px/1.5 system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       overflow: hidden;
-      animation: siwb-fade-up .55s cubic-bezier(.22,1,.36,1) both;
     }
-    .siwb .topbar { display: flex; gap: 8px; align-items: center; margin-bottom: 18px; flex: 0 0 auto; }
+    .siwb *, .siwb *::before, .siwb *::after { box-sizing: border-box; }
+
+    /* --- shell: topbar + workspace (body column + foreman dock) -------- */
+    .siwb .topbar {
+      display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+      padding: 7px 14px; flex: 0 0 auto;
+      background: var(--panel); border-bottom: 1px solid var(--line);
+    }
     .siwb .logo {
-      font-weight: 800; font-size: 18px; margin-right: 10px; color: #a5f3fc;
-      text-shadow: 0 0 10px rgba(34,211,238,.7), 0 0 22px rgba(34,211,238,.35);
+      font-weight: 700; font-size: 14px; letter-spacing: .05em;
+      color: var(--brass); margin-right: 10px; white-space: nowrap;
     }
+    .siwb .topbar nav { display: inline-flex; gap: 2px; }
     .siwb .tab {
-      background: none; border: 1px solid transparent; color: #94a3b8;
-      padding: 6px 14px; cursor: pointer; border-radius: 8px; font-size: 13px;
-      transition: color .2s ease, background .2s ease, border-color .2s ease, box-shadow .2s ease;
+      background: none; border: 1px solid transparent; color: var(--muted);
+      padding: 4px 12px; cursor: pointer; border-radius: 6px; font-size: 12.5px;
+      font-weight: 600;
     }
-    .siwb .tab:hover { color: #e2e8f0; background: rgba(34,211,238,.08); border-color: rgba(34,211,238,.25); }
+    .siwb .tab:hover { color: var(--text); background: rgba(255,255,255,.05); }
     .siwb .tab.on {
-      color: #a5f3fc; background: rgba(34,211,238,.12);
-      border-color: rgba(34,211,238,.5); box-shadow: 0 0 14px rgba(34,211,238,.25);
+      color: #E5C489; background: rgba(212,162,78,.13);
+      border-color: rgba(212,162,78,.4);
     }
-    .siwb .workspace { flex: 1 1 auto; display: flex; gap: 18px; min-height: 0; }
-    .siwb .maincol { flex: 1 1 auto; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+    .siwb .workspace { flex: 1 1 auto; display: flex; min-height: 0; }
+    .siwb .maincol {
+      flex: 1 1 auto; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
+      padding: 12px 16px 24px;
+    }
     .siwb .foreman-toggle { margin-left: auto; white-space: nowrap; }
-    .siwb .subbar { display: flex; gap: 6px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+    .siwb .subbar {
+      display: flex; gap: 6px; align-items: center; margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
     .siwb .pid {
-      margin-left: auto; color: #67e8f9; font-size: 12px;
-      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-      text-shadow: 0 0 8px rgba(34,211,238,.5);
+      margin-left: auto; color: var(--muted); font-size: 11.5px;
+      font-family: var(--mono);
     }
+
+    /* --- cards & sections ----------------------------------------------- */
     .siwb .card {
-      background: rgba(5,7,18,.72);
-      border: 1px solid rgba(34,211,238,.22);
-      border-radius: 16px; padding: 16px; margin: 10px 0;
-      backdrop-filter: blur(6px);
-      transition: border-color .25s ease, box-shadow .25s ease;
+      background: var(--panel); border: 1px solid var(--line);
+      border-radius: 10px; padding: 12px 14px; margin: 0 0 10px;
     }
-    .siwb .card:hover {
-      border-color: rgba(34,211,238,.5);
-      box-shadow: 0 0 24px rgba(34,211,238,.18), inset 0 0 16px rgba(34,211,238,.05);
-    }
-    .siwb .cards { display: flex; gap: 12px; flex-wrap: wrap; }
-    .siwb .cards .card { flex: 1 1 320px; }
-    .siwb .hrow {
-      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-      padding: 7px 0; border-bottom: 1px solid rgba(148,163,184,.14);
-      font-size: 13px;
-    }
-    .siwb .hrow:last-child { border-bottom: none; }
+    .siwb .card:hover { border-color: #2C3A57; }
+    .siwb .cards { display: flex; gap: 10px; flex-wrap: wrap; }
+    .siwb .cards .card { flex: 1 1 320px; margin: 0; }
     .siwb .card h3 {
-      margin: 0 0 10px; font-size: 11px; font-weight: 700;
-      letter-spacing: .14em; text-transform: uppercase; color: #67e8f9;
+      margin: 0 0 8px; font-size: 11px; font-weight: 700;
+      letter-spacing: .1em; text-transform: uppercase; color: #A9B6CE;
     }
     .siwb .card h4 {
-      margin: 14px 0 6px; font-size: 11px; font-weight: 700;
-      letter-spacing: .12em; text-transform: uppercase; color: #94a3b8;
+      margin: 12px 0 5px; font-size: 10.5px; font-weight: 700;
+      letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
     }
-    .siwb label.f { display: block; margin: 8px 0; color: #94a3b8; font-size: 12px; }
-    .siwb input[type=text], .siwb input[type=number] {
-      width: 100%; box-sizing: border-box;
-      background: rgba(5,7,18,.72); color: #e2e8f0;
-      border: 1px solid rgba(34,211,238,.28);
-      border-radius: 8px; padding: 8px 10px; margin-top: 4px;
-      font: 13px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-      transition: border-color .2s ease, box-shadow .2s ease;
+    .siwb .card.dangercard { border-color: rgba(248,81,73,.35); }
+    .siwb .card h3.danger-h { color: var(--bad); }
+    .siwb .muted { color: var(--muted); }
+    .siwb .hint { display: block; color: #5E6C87; font-size: 11px; margin: 3px 0 0; }
+    .siwb .empty {
+      border: 1px dashed var(--line); border-radius: 8px;
+      padding: 8px 12px; color: var(--muted); font-size: 12px; margin: 6px 0;
     }
-    .siwb input[type=text]:focus, .siwb input[type=number]:focus {
-      border-color: rgba(34,211,238,.75);
-      box-shadow: 0 0 0 3px rgba(34,211,238,.16), 0 0 18px rgba(34,211,238,.25);
-      outline: none;
+    .siwb .errbox {
+      background: rgba(248,81,73,.08); border: 1px solid rgba(248,81,73,.4);
+      color: #F0A9A5; border-radius: 8px; padding: 8px 12px; font-size: 12.5px;
+      margin: 6px 0;
     }
-    .siwb select {
-      width: 100%; box-sizing: border-box;
-      background: rgba(5,7,18,.72); color: #e2e8f0;
-      border: 1px solid rgba(34,211,238,.28);
-      border-radius: 8px; padding: 8px 10px; margin-top: 4px;
-      font: 13px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-      transition: border-color .2s ease, box-shadow .2s ease;
-    }
-    .siwb select:focus {
-      border-color: rgba(34,211,238,.75);
-      box-shadow: 0 0 0 3px rgba(34,211,238,.16), 0 0 18px rgba(34,211,238,.25);
-      outline: none;
-    }
-    .siwb select option { background: #0a0e1a; color: #e2e8f0; }
-    .siwb .modelrow { display: block; margin: 8px 0; color: #94a3b8; font-size: 12px; }
-    .siwb .modelrow .ctl { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
-    .siwb .modelrow .ctl select { flex: 1 1 auto; width: auto; min-width: 0; margin-top: 0; }
-    .siwb .modelrow .ctl button { flex: 0 0 auto; }
-    .siwb input[type=checkbox] { accent-color: #22d3ee; width: 15px; height: 15px; }
-    .siwb .check { display: flex; align-items: center; gap: 7px; color: #cbd5e1; margin: 10px 0; }
-    .siwb .hint { display: block; color: #64748b; font-size: 11px; margin: 3px 0 0; }
-    .siwb details { margin-top: 14px; }
-    .siwb summary {
-      cursor: pointer; color: #67e8f9; font-size: 11px; font-weight: 700;
-      letter-spacing: .12em; text-transform: uppercase;
-    }
-    .siwb summary:hover { text-shadow: 0 0 8px rgba(34,211,238,.5); }
-    .siwb button {
-      background: linear-gradient(135deg, #4ade80, #22d3ee 70%, #818cf8);
-      border: 1px solid rgba(34,211,238,.6);
-      color: #04120f; font-weight: 700; font-size: 13px;
-      border-radius: 8px; padding: 7px 14px; cursor: pointer;
-      box-shadow: 0 0 16px rgba(34,211,238,.35);
-      transition: box-shadow .2s ease, transform .15s ease, filter .2s ease;
-    }
-    .siwb button:hover { box-shadow: 0 0 18px rgba(52,211,153,.55); transform: translateY(-1px); filter: brightness(1.1); }
-    .siwb button:active { transform: translateY(0); }
-    .siwb table { width: 100%; border-collapse: collapse; }
-    .siwb th, .siwb td { text-align: left; padding: 7px 9px; border-bottom: 1px solid rgba(34,211,238,.12); font-size: 13px; }
-    .siwb th { color: #67e8f9; font-weight: 700; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
-    .siwb tr.click { cursor: pointer; }
-    .siwb tr.click:hover td { background: rgba(34,211,238,.06); }
-    .siwb .chip {
-      display: inline-flex; align-items: center; gap: 5px;
-      padding: 2px 10px; border-radius: 999px; margin: 2px;
-      font-size: 11px; font-weight: 600;
-    }
-    .siwb .chip.green { color: #4ade80; background: rgba(74,222,128,.08); border: 1px solid rgba(74,222,128,.3); text-shadow: 0 0 8px rgba(74,222,128,.4); }
-    .siwb .chip.amber { color: #fbbf24; background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.3); text-shadow: 0 0 8px rgba(251,191,36,.4); }
-    .siwb .chip.red   { color: #f87171; background: rgba(248,113,113,.08); border: 1px solid rgba(248,113,113,.3); text-shadow: 0 0 8px rgba(248,113,113,.4); }
-    .siwb .st-done { color: #4ade80; text-shadow: 0 0 8px rgba(74,222,128,.35); }
-    .siwb .st-failed { color: #f87171; }
-    .siwb .st-needs-run { color: #fbbf24; }
-    .siwb .st-running { color: #67e8f9; text-shadow: 0 0 8px rgba(103,232,249,.35); }
-    .siwb .st-waiting, .siwb .st-waiting-approval { color: #fbbf24; }
-    .siwb .st-pending, .siwb .st-disabled { color: #64748b; }
-    /* --- setup pipeline: vertical stepper with a status rail ------------ */
-    .siwb .pipeline { display: flex; flex-direction: column; margin: 4px 0 10px; }
-    .siwb .pstep {
-      position: relative; display: flex; gap: 12px; align-items: flex-start;
-      padding: 9px 2px 9px 18px; border-left: 2px solid rgba(148,163,184,.25);
-    }
-    .siwb .pstep:last-child { padding-bottom: 4px; }
-    .siwb .pdot {
-      position: absolute; left: -8px; top: 12px; width: 14px; height: 14px;
-      border-radius: 50%; border: 2px solid #64748b; background: #0a0e1a;
-      box-sizing: border-box;
-    }
-    .siwb .pstep.st-done { border-left-color: rgba(74,222,128,.45); }
-    .siwb .pstep.st-done .pdot { border-color: #4ade80; background: rgba(74,222,128,.25); box-shadow: 0 0 10px rgba(74,222,128,.45); }
-    .siwb .pstep.st-failed { border-left-color: rgba(248,113,113,.45); }
-    .siwb .pstep.st-failed .pdot { border-color: #f87171; background: rgba(248,113,113,.25); box-shadow: 0 0 10px rgba(248,113,113,.45); }
-    .siwb .pstep.st-needs-run { border-left-color: rgba(251,191,36,.4); }
-    .siwb .pstep.st-needs-run .pdot { border-color: #fbbf24; background: rgba(251,191,36,.2); }
-    .siwb .pstep.st-disabled, .siwb .pstep.st-pending { border-left-color: rgba(148,163,184,.2); }
-    .siwb .prow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .siwb .pnum {
-      color: #475569; font-size: 11px; min-width: 14px;
-      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-    }
-    .siwb .pname { color: #e2e8f0; font-weight: 600; font-size: 13px; }
-    .siwb .pidmono {
-      color: #64748b; font-size: 11px;
-      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-    }
-    .siwb .pnote { color: #94a3b8; font-size: 12px; margin-top: 4px; }
-    .siwb .pacts { margin: 0 0 0 auto; align-self: center; }
-    /* --- danger zone card ------------------------------------------------ */
-    .siwb .card.dangercard { border-color: rgba(248,113,113,.3); }
-    .siwb .card.dangercard:hover {
-      border-color: rgba(248,113,113,.6);
-      box-shadow: 0 0 24px rgba(248,113,113,.14), inset 0 0 16px rgba(248,113,113,.04);
-    }
-    .siwb .card h3.danger-h { color: #f87171; text-shadow: 0 0 8px rgba(248,113,113,.35); }
-    .siwb .muted { color: #64748b; }
+    .siwb .hero { padding: 22px; }
+    .siwb .hero h3 { font-size: 13px; }
+    .siwb .hero p { max-width: 62ch; font-size: 13px; }
+    .siwb .formcard { max-width: 780px; }
     .siwb .spin {
-      display: inline-block; width: 12px; height: 12px; margin-right: 8px;
-      border: 2px solid rgba(34,211,238,.25); border-top-color: #22d3ee;
-      border-radius: 50%; vertical-align: -2px;
+      display: inline-block; width: 11px; height: 11px; margin-right: 7px;
+      border: 2px solid var(--line); border-top-color: var(--brass);
+      border-radius: 50%; vertical-align: -1px;
       animation: siwb-spin .8s linear infinite;
     }
     @keyframes siwb-spin { to { transform: rotate(360deg); } }
-    .siwb .empty {
-      border: 1px dashed rgba(34,211,238,.25); border-radius: 10px;
-      padding: 10px 14px; color: #64748b; font-size: 12px; margin: 6px 0;
+
+    /* --- buttons (flat) -------------------------------------------------- */
+    .siwb button {
+      background: rgba(212,162,78,.13);
+      border: 1px solid rgba(212,162,78,.5);
+      color: #E5C489; font-weight: 600; font-size: 12.5px;
+      border-radius: 6px; padding: 5px 12px; cursor: pointer;
     }
-    .siwb .errbox {
-      background: rgba(248,113,113,.08); border: 1px solid rgba(248,113,113,.4);
-      color: #fca5a5; border-radius: 10px; padding: 10px 14px; font-size: 13px;
-      margin: 6px 0;
-    }
-    .siwb .tblwrap { overflow-x: auto; }
-    .siwb .btnrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+    .siwb button:hover { background: rgba(212,162,78,.22); border-color: rgba(212,162,78,.7); }
+    .siwb button:active { background: rgba(212,162,78,.3); }
+    .siwb button:disabled { opacity: .45; cursor: not-allowed; }
     .siwb button.ghost {
-      background: none; border: 1px solid rgba(34,211,238,.3); color: #94a3b8;
-      box-shadow: none; font-weight: 600;
+      background: none; border: 1px solid var(--line); color: var(--muted);
+      font-weight: 600;
     }
-    .siwb button.ghost:hover { color: #e2e8f0; border-color: rgba(34,211,238,.55); box-shadow: none; }
-    .siwb button.copybtn { padding: 5px 8px; line-height: 0; }
-    .siwb button.copybtn svg { vertical-align: -2px; }
+    .siwb button.ghost:hover { color: var(--text); border-color: #35466A; background: rgba(255,255,255,.03); }
     .siwb button.danger {
-      background: none; border: 1px solid rgba(248,113,113,.55); color: #fca5a5;
-      box-shadow: none; font-weight: 600;
+      background: none; border: 1px solid rgba(248,81,73,.55); color: #F0A9A5;
+      font-weight: 600;
     }
-    .siwb button.danger:hover { color: #fecaca; border-color: rgba(248,113,113,.85); box-shadow: 0 0 14px rgba(248,113,113,.22); }
-    .siwb button:disabled { opacity: .5; cursor: not-allowed; transform: none; filter: none; }
-    .siwb .dangerhint { color: #fca5a5; font-size: 12px; margin: 8px 0 4px; }
+    .siwb button.danger:hover { border-color: rgba(248,81,73,.85); background: rgba(248,81,73,.12); }
+    .siwb button.copybtn { padding: 4px 7px; line-height: 0; }
+    .siwb button.copybtn svg { vertical-align: -2px; }
+    .siwb button.pinbtn {
+      background: none; border: none; color: #55627C;
+      font-size: 15px; padding: 0 2px; line-height: 1.2; flex: 0 0 auto;
+    }
+    .siwb button.pinbtn:hover { color: var(--attn); background: none; }
+    .siwb button.pinbtn.on { color: var(--brass); }
+    .siwb button:focus-visible, .siwb .tab:focus-visible,
+    .siwb summary:focus-visible, .siwb .grip:focus-visible {
+      outline: 2px solid rgba(212,162,78,.75); outline-offset: 2px;
+    }
+    .siwb tr:focus-visible { outline: 2px solid rgba(212,162,78,.6); outline-offset: -2px; }
+    .siwb .btnrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0 2px; }
     .siwb .inlineform { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-    .siwb .inlineform input[type=text] {
-      width: 130px; margin: 0; padding: 5px 8px;
+    .siwb .inlineform input[type=text] { width: 130px; margin: 0; padding: 4px 8px; }
+    .siwb .dangerhint { color: #F0A9A5; font-size: 12px; margin: 8px 0 4px; }
+
+    /* --- forms & inputs --------------------------------------------------- */
+    .siwb label.f { display: block; margin: 7px 0; color: var(--muted); font-size: 12px; }
+    .siwb input[type=text], .siwb input[type=number] {
+      width: 100%; background: var(--panel2); color: var(--text);
+      border: 1px solid var(--line); border-radius: 6px;
+      padding: 6px 8px; margin-top: 3px; font: 13px system-ui, sans-serif;
     }
-    .siwb .chip.dim { color: #94a3b8; background: rgba(148,163,184,.08); border: 1px solid rgba(148,163,184,.3); }
-    .siwb .banner .x {
-      background: none; border: none; box-shadow: none; color: inherit;
-      font-size: 14px; padding: 0 0 0 10px; margin: 0; cursor: pointer;
-      font-weight: 400; transform: none; filter: none;
+    .siwb input[type=text]:focus, .siwb input[type=number]:focus,
+    .siwb select:focus, .siwb textarea:focus {
+      border-color: rgba(212,162,78,.6); outline: none;
     }
-    .siwb .banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .siwb button:focus-visible, .siwb .tab:focus-visible, .siwb summary:focus-visible {
-      outline: 2px solid rgba(34,211,238,.8); outline-offset: 2px;
-      box-shadow: 0 0 0 3px rgba(34,211,238,.2);
+    .siwb select {
+      background: var(--panel2); color: var(--text);
+      border: 1px solid var(--line); border-radius: 6px;
+      padding: 5px 8px; font: 13px system-ui, sans-serif;
+      /* a select's intrinsic width follows its LONGEST option; cap it so
+         one long option can never blow out a grid card */
+      max-width: 100%; min-width: 0;
     }
-    .siwb tr:focus-visible { outline: 2px solid rgba(34,211,238,.6); outline-offset: -2px; }
-    .siwb th[scope=col] { color: #67e8f9; }
-    @media (max-width: 760px) {
-      .siwb { padding: 12px; }
-      .siwb .workspace { gap: 10px; }
-      .siwb .topbar { flex-wrap: wrap; }
-      .siwb .cards .card { flex: 1 1 100%; }
-      .siwb .subbar .pid { margin-left: 0; width: 100%; }
-      .siwb .projactions { margin-left: 0; width: 100%; }
-      .siwb input.projsearch { flex: 1 1 120px; width: auto; }
-    }
-    .siwb .banner { padding: 10px 14px; border-radius: 10px; margin-bottom: 10px; font-size: 13px; animation: siwb-fade-up .3s ease both; }
-    .siwb .banner.error { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.45); color: #fca5a5; box-shadow: 0 0 14px rgba(248,113,113,.18); }
-    .siwb .banner.ok { background: rgba(74,222,128,.1); border: 1px solid rgba(74,222,128,.45); color: #86efac; box-shadow: 0 0 14px rgba(74,222,128,.18); }
-    .siwb .banner.warn { background: rgba(251,191,36,.1); border: 1px solid rgba(251,191,36,.45); color: #fcd34d; box-shadow: 0 0 14px rgba(251,191,36,.18); }
-    .siwb pre {
-      background: rgba(5,7,18,.72); border: 1px solid rgba(34,211,238,.22);
-      padding: 10px; border-radius: 8px; overflow: auto; max-height: 400px;
-      font: 12px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-    }
+    .siwb select option { background: var(--panel); color: var(--text); }
+    .siwb label.f select { margin-top: 3px; }
     .siwb textarea {
-      width: 100%; box-sizing: border-box;
-      background: rgba(5,7,18,.72); color: #e2e8f0;
-      border: 1px solid rgba(34,211,238,.28); border-radius: 8px; padding: 8px;
-      font: 12px 'JetBrains Mono','Cascadia Code',Consolas,monospace;
+      width: 100%; background: var(--panel2); color: var(--text);
+      border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px;
+      font: 12px var(--mono);
     }
-    .siwb .chat-msgs {
-      display: flex; flex-direction: column; gap: 8px;
-      max-height: 46vh; min-height: 120px; overflow-y: auto;
-      background: rgba(5,7,18,.5); border: 1px solid rgba(34,211,238,.15);
-      border-radius: 12px; padding: 12px; margin: 8px 0;
+    .siwb input[type=checkbox] { accent-color: var(--brass); width: 14px; height: 14px; }
+    .siwb .modelrow { display: block; margin: 8px 0; color: var(--muted); font-size: 12px; }
+    .siwb .modelrow .ctl { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+    .siwb .modelrow .ctl select { flex: 1 1 auto; width: auto; min-width: 0; }
+    .siwb .modelrow .ctl button { flex: 0 0 auto; }
+    .siwb pre {
+      background: var(--panel2); border: 1px solid var(--line2);
+      padding: 9px; border-radius: 8px; overflow: auto; max-height: 400px;
+      font: 12px var(--mono);
     }
-    .siwb .msg {
-      max-width: 85%; padding: 8px 12px; border-radius: 12px;
-      font-size: 13px; line-height: 1.45;
-      white-space: pre-wrap; word-break: break-word;
+    .siwb code {
+      font-family: var(--mono); font-size: 11.5px;
+      background: var(--panel2); border: 1px solid var(--line2);
+      border-radius: 5px; padding: 1px 5px; word-break: break-all;
     }
-    .siwb .msg.user {
-      align-self: flex-end; background: rgba(34,211,238,.13);
-      border: 1px solid rgba(34,211,238,.4); color: #e0f2fe;
+    .siwb a { color: #9DB4D8; text-decoration: none; }
+    .siwb a:hover { color: var(--brass); text-decoration: underline; }
+
+    /* --- tables ----------------------------------------------------------- */
+    .siwb table { width: 100%; border-collapse: collapse; }
+    .siwb th, .siwb td {
+      text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line2);
+      font-size: 12.5px;
     }
-    .siwb .msg.assistant {
-      align-self: flex-start; background: rgba(15,23,42,.85);
-      border: 1px solid rgba(148,163,184,.25);
+    .siwb th {
+      color: var(--muted); font-weight: 700; font-size: 10px;
+      letter-spacing: .1em; text-transform: uppercase;
     }
-    .siwb .msgrow { display: flex; flex-direction: column; gap: 4px; max-width: 92%; }
-    .siwb .toolrow { display: flex; gap: 8px; align-items: baseline; }
-    .siwb .toolchip {
-      flex: 0 0 auto; font-size: 11px; padding: 2px 8px; border-radius: 999px;
-      border: 1px solid rgba(168,85,247,.5); color: #d8b4fe;
-      background: rgba(168,85,247,.12);
-      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-      white-space: nowrap;
+    .siwb tr.click { cursor: pointer; }
+    .siwb tr.click:hover td { background: rgba(255,255,255,.03); }
+    .siwb .tblwrap { overflow-x: auto; }
+    .siwb .hrow {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      padding: 6px 0; border-bottom: 1px solid var(--line2); font-size: 12.5px;
     }
-    .siwb .toolarg {
-      font-size: 11px; color: #64748b; overflow: hidden;
-      text-overflow: ellipsis; white-space: nowrap; max-width: 42ch;
+    .siwb .hrow:last-child { border-bottom: none; }
+    .siwb details { margin-top: 10px; }
+    .siwb summary {
+      cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 700;
+      letter-spacing: .1em; text-transform: uppercase;
     }
-    .siwb .chat-input { display: flex; gap: 8px; align-items: stretch; }
-    .siwb .chat-input textarea { flex: 1 1 auto; resize: vertical; }
-    .siwb .chat-side {
-      display: flex; flex-direction: column; gap: 6px; justify-content: flex-end;
+    .siwb summary:hover { color: var(--text); }
+
+    /* --- status chips & step colors -------------------------------------- */
+    .siwb .chip {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 1px 8px; border-radius: 999px; margin: 1px;
+      font-size: 11px; font-weight: 600; white-space: nowrap;
     }
-    /* --- foreman side panel: persistent, docked full-height, drag-resizable */
+    .siwb .chip.green { color: var(--ok); background: rgba(63,185,80,.09); border: 1px solid rgba(63,185,80,.4); }
+    .siwb .chip.amber { color: var(--attn); background: rgba(210,153,34,.09); border: 1px solid rgba(210,153,34,.4); }
+    .siwb .chip.red { color: var(--bad); background: rgba(248,81,73,.09); border: 1px solid rgba(248,81,73,.4); }
+    .siwb .chip.dim { color: var(--muted); background: rgba(124,138,165,.08); border: 1px solid rgba(124,138,165,.3); }
+    .siwb .st-done { color: var(--ok); }
+    .siwb .st-failed { color: var(--bad); }
+    .siwb .st-needs-run { color: var(--attn); }
+    .siwb .st-running { color: var(--brass); }
+    .siwb .st-waiting, .siwb .st-waiting-approval { color: var(--attn); }
+    .siwb .st-pending, .siwb .st-disabled { color: var(--muted); }
+
+    /* --- setup pipeline: vertical stepper -------------------------------- */
+    .siwb .pipeline { display: flex; flex-direction: column; margin: 2px 0 4px; }
+    .siwb .pstep {
+      position: relative; display: flex; gap: 10px; align-items: flex-start;
+      padding: 7px 2px 7px 16px; border-left: 2px solid var(--line2);
+    }
+    .siwb .pstep:last-child { padding-bottom: 2px; }
+    .siwb .pdot {
+      position: absolute; left: -7px; top: 11px; width: 12px; height: 12px;
+      border-radius: 50%; border: 2px solid #55627C; background: var(--ink);
+    }
+    .siwb .pstep.st-done { border-left-color: rgba(63,185,80,.45); }
+    .siwb .pstep.st-done .pdot { border-color: var(--ok); background: rgba(63,185,80,.25); }
+    .siwb .pstep.st-failed { border-left-color: rgba(248,81,73,.45); }
+    .siwb .pstep.st-failed .pdot { border-color: var(--bad); background: rgba(248,81,73,.25); }
+    .siwb .pstep.st-needs-run { border-left-color: rgba(210,153,34,.4); }
+    .siwb .pstep.st-needs-run .pdot { border-color: var(--attn); background: rgba(210,153,34,.2); }
+    .siwb .pstep.st-disabled, .siwb .pstep.st-pending { border-left-color: var(--line2); }
+    .siwb .prow { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
+    .siwb .pnum { color: #55627C; font-size: 11px; min-width: 13px; font-family: var(--mono); }
+    .siwb .pname { color: var(--text); font-weight: 600; font-size: 12.5px; }
+    .siwb .pidmono { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+    .siwb .pnote { color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .siwb .pacts { margin: 0 0 0 auto; align-self: center; }
+
+    /* --- project console (WS3): sticky header, dense grid, drawers ------- */
+    .siwb .chead {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      padding: 6px 0 8px; margin-bottom: 10px;
+      background: var(--ink); border-bottom: 1px solid var(--line);
+    }
+    .siwb .cname { margin: 0; font-size: 16px; font-weight: 700; }
+    .siwb .cpills { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-left: auto; }
+    .siwb .cgrid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+      gap: 10px; align-items: start;
+    }
+    .siwb .cgrid > * { min-width: 0; }
+    .siwb .kv {
+      display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap;
+      padding: 2.5px 0; font-size: 12.5px;
+    }
+    .siwb .kv .k {
+      color: var(--muted); min-width: 84px; flex: 0 0 auto;
+      font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em;
+    }
+    .siwb .kv .v { min-width: 0; word-break: break-word; }
+    .siwb .drawer {
+      border: 1px solid var(--line); border-radius: 10px;
+      background: var(--panel); margin: 10px 0 0;
+    }
+    .siwb .drawer > summary {
+      padding: 9px 14px; font-size: 11px; color: var(--muted);
+      letter-spacing: .1em;
+    }
+    .siwb .drawer > summary:hover { color: #E5C489; }
+    .siwb .drawer[open] > summary { border-bottom: 1px solid var(--line2); }
+    .siwb .drawerbody { padding: 8px 14px 12px; }
+    .siwb .eco {
+      border: 1px solid var(--line2); border-radius: 8px;
+      padding: 7px 10px; margin: 6px 0;
+    }
+    .siwb .eco .eh { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .siwb .eco ul {
+      margin: 4px 0 0; padding-left: 16px; font-size: 11.5px;
+      color: var(--muted); font-family: var(--mono);
+      max-height: 120px; overflow-y: auto;
+    }
+
+    /* --- banners ----------------------------------------------------------- */
+    .siwb .banner {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 8px 12px; border-radius: 8px; margin-bottom: 10px;
+      font-size: 12.5px; animation: siwb-fade-up .25s ease both;
+    }
+    @keyframes siwb-fade-up {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .siwb .banner.ok { background: rgba(63,185,80,.09); border: 1px solid rgba(63,185,80,.45); color: #7DC983; }
+    .siwb .banner.warn { background: rgba(210,153,34,.09); border: 1px solid rgba(210,153,34,.45); color: #DFB45B; }
+    .siwb .banner.error { background: rgba(248,81,73,.09); border: 1px solid rgba(248,81,73,.45); color: #F0A9A5; }
+    .siwb .banner .x {
+      background: none; border: none; color: inherit; font-size: 14px;
+      padding: 0 0 0 10px; margin: 0; cursor: pointer; font-weight: 400;
+    }
+
+    /* --- projects tab: toolbar, card grid, sections ---------------------- */
+    .siwb .projbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 12px; }
+    .siwb .projtitle { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
+    .siwb .projcount { color: var(--muted); font-size: 12px; }
+    .siwb .projactions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: auto; }
+    .siwb input.projsearch { width: 170px; margin: 0; padding: 5px 9px; font-size: 12px; }
+    .siwb .projfilters { display: inline-flex; gap: 4px; }
+    .siwb .fchip {
+      background: none; border: 1px solid var(--line); color: var(--muted);
+      font-weight: 600; font-size: 11px; padding: 3px 10px; border-radius: 999px;
+    }
+    .siwb .fchip:hover { color: var(--text); border-color: #35466A; background: rgba(255,255,255,.03); }
+    .siwb .fchip.on {
+      color: #E5C489; background: rgba(212,162,78,.13);
+      border-color: rgba(212,162,78,.45);
+    }
+    .siwb select.projsort { width: auto; margin: 0; padding: 4px 8px; font-size: 12px; }
+    .siwb .projgrid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 10px; margin: 8px 0 14px;
+    }
+    .siwb .projcard {
+      background: var(--panel); border: 1px solid var(--line);
+      border-radius: 10px; padding: 12px 14px; cursor: pointer;
+    }
+    .siwb .projcard:hover { border-color: #35466A; }
+    .siwb .projcard:focus-visible { outline: 2px solid rgba(212,162,78,.75); outline-offset: 2px; }
+    .siwb .projcard.pinned { border-color: rgba(212,162,78,.45); }
+    .siwb .projcardtop { display: flex; align-items: center; gap: 7px; }
+    .siwb .projname { font-weight: 700; font-size: 14px; }
+    .siwb .projrepo {
+      font-size: 11.5px; margin-top: 2px; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono);
+    }
+    .siwb .projupd { font-size: 11px; margin-top: 7px; }
+    .siwb .pstrip { margin-top: 9px; }
+    .siwb .pbarrow { display: flex; align-items: center; gap: 8px; }
+    .siwb .pcount { font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; font-family: var(--mono); }
+    .siwb .pbar {
+      flex: 1 1 auto; display: block; height: 5px; border-radius: 999px;
+      background: var(--line2); overflow: hidden;
+    }
+    .siwb .pfill { display: block; height: 100%; border-radius: 999px; background: var(--ok); }
+    .siwb .pdots { display: flex; gap: 4px; margin-top: 6px; }
+    .siwb .pdot { width: 7px; height: 7px; border-radius: 50%; background: #33405C; }
+    .siwb .pdot.done { background: var(--ok); }
+    .siwb .pdot.failed { background: var(--bad); }
+    .siwb .pdot.skipped { background: transparent; border: 1px dashed #55627C; }
+    .siwb .psect {
+      display: flex; align-items: center; gap: 8px; margin: 13px 0 0;
+      font-size: 10.5px; font-weight: 700; letter-spacing: .12em;
+      text-transform: uppercase; color: var(--muted);
+    }
+    .siwb .psect.warn { color: var(--attn); }
+    .siwb .tblsetup { display: inline-flex; align-items: center; gap: 7px; }
+    .siwb .tblsetup .pbar { flex: 0 0 46px; width: 46px; }
+    .siwb td.pincol { width: 1%; padding-right: 0; }
+
+    /* --- settings extras --------------------------------------------------- */
+    .siwb .ghnote {
+      border: 1px dashed var(--line); border-radius: 8px;
+      padding: 9px 11px; margin: 10px 0 2px; font-size: 12px;
+      color: var(--muted); display: flex; flex-direction: column; gap: 4px;
+      line-height: 1.5;
+    }
+    .siwb .ghnote code { word-break: break-all; }
+
+    /* --- foreman side panel: persistent dock, drag-resizable -------------- */
     .siwb .foreman {
       flex: 0 0 auto; width: var(--foreman-w, 380px);
-      min-width: 300px; max-width: 640px;
-      align-self: stretch;
-      display: flex; flex-direction: column;
-      background: rgba(5,7,18,.85);
-      border: 1px solid rgba(34,211,238,.28);
-      border-radius: 16px;
-      backdrop-filter: blur(6px);
-      box-shadow: 0 0 24px rgba(34,211,238,.14), inset 0 0 16px rgba(34,211,238,.04);
+      min-width: 300px; max-width: 640px; align-self: stretch;
+      display: flex; flex-direction: column; position: relative;
+      background: var(--panel); border-left: 1px solid var(--line);
       overflow: hidden;
     }
     .siwb .foreman .grip {
@@ -501,145 +585,69 @@ function style() {
       cursor: col-resize; z-index: 5; touch-action: none;
     }
     .siwb .foreman .grip::after {
-      content: ""; position: absolute; left: 2px; top: 14px; bottom: 14px; width: 2px;
-      border-radius: 2px; background: rgba(34,211,238,.22);
-      transition: background .2s ease;
+      content: ""; position: absolute; left: 2px; top: 14px; bottom: 14px;
+      width: 2px; border-radius: 2px; background: var(--line);
     }
     .siwb .foreman .grip:hover::after,
-    .siwb .foreman .grip.drag::after { background: rgba(34,211,238,.75); }
-    .siwb .foreman .grip:focus-visible { outline: 2px solid rgba(34,211,238,.8); outline-offset: -2px; }
-    .siwb .foreman .fhead { display: flex; align-items: center; gap: 8px; padding: 12px 14px 4px; }
+    .siwb .foreman .grip.drag::after { background: var(--brass); }
+    .siwb .foreman .fhead { display: flex; align-items: center; gap: 8px; padding: 10px 14px 4px; }
     .siwb .foreman .fhead h3 {
       margin: 0; flex: 1 1 auto; font-size: 11px; font-weight: 700;
-      letter-spacing: .14em; text-transform: uppercase; color: #67e8f9;
+      letter-spacing: .12em; text-transform: uppercase; color: var(--brass);
     }
     .siwb .foreman .fclose {
-      background: none; border: none; box-shadow: none; color: #94a3b8;
+      background: none; border: none; color: var(--muted);
       font-size: 16px; line-height: 1; padding: 2px 6px; margin: 0; cursor: pointer;
     }
-    .siwb .foreman .fclose:hover { color: #e2e8f0; }
-    .siwb .foreman .fdesc, .siwb .foreman .fstat { padding: 0 14px; margin: 0 0 6px; font-size: 12px; }
+    .siwb .foreman .fclose:hover { color: var(--text); background: none; }
+    .siwb .foreman .fdesc, .siwb .foreman .fstat { padding: 0 14px; margin: 0 0 6px; font-size: 11.5px; }
     .siwb .foreman .chat-msgs {
       flex: 1 1 auto; max-height: none; min-height: 80px; margin: 4px 12px 8px;
+      background: var(--panel2); border: 1px solid var(--line2);
+      border-radius: 8px; padding: 10px;
     }
     .siwb .foreman .ferr:not(:empty),
     .siwb .foreman .fclear:not(:empty) { padding: 0 12px 8px; }
     .siwb .foreman .chat-input { padding: 0 12px 12px; }
     .siwb .foreman .chat-input textarea { resize: none; }
-    /* narrow screens: keep side-by-side but shrink so main content survives */
+    .siwb .chat-msgs {
+      display: flex; flex-direction: column; gap: 7px;
+      max-height: 46vh; min-height: 120px; overflow-y: auto;
+    }
+    .siwb .msg {
+      max-width: 85%; padding: 7px 11px; border-radius: 8px;
+      font-size: 12.5px; line-height: 1.45;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .siwb .msg.user { align-self: flex-end; background: rgba(212,162,78,.12); border: 1px solid rgba(212,162,78,.35); }
+    .siwb .msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--line2); }
+    .siwb .msgrow { display: flex; flex-direction: column; gap: 4px; max-width: 92%; }
+    .siwb .toolrow { display: flex; gap: 7px; align-items: baseline; }
+    .siwb .toolchip {
+      flex: 0 0 auto; font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
+      border: 1px solid var(--line); color: var(--muted); background: var(--panel2);
+      font-family: var(--mono); white-space: nowrap;
+    }
+    .siwb .toolarg {
+      font-size: 11px; color: #5E6C87; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; max-width: 42ch;
+    }
+    .siwb .chat-input { display: flex; gap: 6px; align-items: stretch; }
+    .siwb .chat-input textarea { flex: 1 1 auto; resize: vertical; }
+    .siwb .chat-side { display: flex; flex-direction: column; gap: 5px; justify-content: flex-end; }
+
+    /* --- narrow screens ---------------------------------------------------- */
     @media (max-width: 760px) {
-      .siwb .foreman {
-        width: min(var(--foreman-w, 380px), 55vw); min-width: 220px;
-      }
+      .siwb .maincol { padding: 10px; }
+      .siwb .foreman { width: min(var(--foreman-w, 380px), 55vw); min-width: 220px; }
+      .siwb .cards .card { flex: 1 1 100%; }
+      .siwb .subbar .pid { margin-left: 0; width: 100%; }
+      .siwb .projactions { margin-left: 0; width: 100%; }
+      .siwb input.projsearch { flex: 1 1 120px; width: auto; }
+      .siwb .cpills { margin-left: 0; width: 100%; }
     }
-    .siwb .ghnote {
-      border: 1px dashed rgba(34,211,238,.25); border-radius: 10px;
-      padding: 10px 12px; margin: 10px 0 2px; font-size: 12px;
-      color: #94a3b8; display: flex; flex-direction: column; gap: 5px;
-      line-height: 1.5;
-    }
-    .siwb .ghnote code {
-      background: rgba(5,7,18,.72); border: 1px solid rgba(34,211,238,.2);
-      border-radius: 6px; padding: 1px 6px; color: #e0f2fe;
-      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-      font-size: 11px; word-break: break-all;
-    }
-    /* --- projects tab: toolbar, card grid, sections ------------------- */
-    .siwb .projbar {
-      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-      margin: 2px 0 12px;
-    }
-    .siwb .projtitle {
-      margin: 0; font-size: 17px; font-weight: 800; color: #a5f3fc;
-      letter-spacing: .02em; text-shadow: 0 0 10px rgba(34,211,238,.55);
-    }
-    .siwb .projcount { color: #64748b; font-size: 12px; }
-    .siwb .projactions {
-      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-      margin-left: auto;
-    }
-    .siwb input.projsearch { width: 170px; margin: 0; padding: 6px 10px; font-size: 12px; }
-    .siwb .projfilters { display: inline-flex; gap: 4px; }
-    .siwb .fchip {
-      background: none; border: 1px solid rgba(34,211,238,.25);
-      color: #94a3b8; box-shadow: none; font-weight: 600; font-size: 11px;
-      padding: 4px 10px; border-radius: 999px;
-    }
-    .siwb .fchip:hover { color: #e2e8f0; border-color: rgba(34,211,238,.55); box-shadow: none; transform: none; filter: none; }
-    .siwb .fchip.on {
-      color: #a5f3fc; background: rgba(34,211,238,.12);
-      border-color: rgba(34,211,238,.5); box-shadow: 0 0 10px rgba(34,211,238,.2);
-    }
-    .siwb select.projsort { width: auto; margin: 0; padding: 5px 8px; font-size: 12px; }
-    .siwb .projgrid {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-      gap: 12px; margin: 8px 0 14px;
-    }
-    .siwb .projcard {
-      background: rgba(5,7,18,.72); border: 1px solid rgba(34,211,238,.22);
-      border-radius: 14px; padding: 14px; cursor: pointer;
-      backdrop-filter: blur(6px);
-      transition: border-color .25s ease, box-shadow .25s ease, transform .15s ease;
-    }
-    .siwb .projcard:hover {
-      border-color: rgba(34,211,238,.55);
-      box-shadow: 0 0 22px rgba(34,211,238,.18), inset 0 0 14px rgba(34,211,238,.05);
-      transform: translateY(-2px);
-    }
-    .siwb .projcard:focus-visible { outline: 2px solid rgba(34,211,238,.8); outline-offset: 2px; }
-    .siwb .projcard.pinned { border-color: rgba(251,191,36,.4); }
-    .siwb .projcard.pinned:hover { border-color: rgba(251,191,36,.7); box-shadow: 0 0 22px rgba(251,191,36,.15), inset 0 0 14px rgba(251,191,36,.05); }
-    .siwb .projcardtop { display: flex; align-items: center; gap: 8px; }
-    .siwb .projname { font-weight: 700; font-size: 15px; color: #e0f2fe; }
-    .siwb .projrepo {
-      font-size: 12px; margin-top: 3px; overflow: hidden;
-      text-overflow: ellipsis; white-space: nowrap;
-      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-    }
-    .siwb .projupd { font-size: 11px; margin-top: 8px; }
-    .siwb button.pinbtn {
-      background: none; border: none; box-shadow: none; color: #475569;
-      font-size: 15px; padding: 0 2px; line-height: 1.2; cursor: pointer;
-      flex: 0 0 auto;
-    }
-    .siwb button.pinbtn:hover { color: #fbbf24; transform: none; filter: none; box-shadow: none; }
-    .siwb button.pinbtn.on { color: #fbbf24; text-shadow: 0 0 8px rgba(251,191,36,.55); }
-    .siwb .pstrip { margin-top: 10px; }
-    .siwb .pbarrow { display: flex; align-items: center; gap: 8px; }
-    .siwb .pcount {
-      font-size: 11px; font-weight: 700; color: #67e8f9; white-space: nowrap;
-      font-family: 'JetBrains Mono','Cascadia Code',Consolas,monospace;
-    }
-    .siwb .pbar {
-      flex: 1 1 auto; display: block; height: 6px; border-radius: 999px;
-      background: rgba(148,163,184,.15); overflow: hidden;
-    }
-    .siwb .pfill {
-      display: block; height: 100%; border-radius: 999px;
-      background: linear-gradient(90deg, #22d3ee, #4ade80);
-      transition: width .3s ease;
-    }
-    .siwb .pdots { display: flex; gap: 5px; margin-top: 7px; }
-    .siwb .pdot { width: 8px; height: 8px; border-radius: 50%; background: rgba(148,163,184,.25); }
-    .siwb .pdot.done { background: #4ade80; box-shadow: 0 0 6px rgba(74,222,128,.6); }
-    .siwb .pdot.failed { background: #f87171; box-shadow: 0 0 6px rgba(248,113,113,.6); }
-    .siwb .pdot.skipped { background: transparent; border: 1px dashed rgba(148,163,184,.55); box-shadow: none; }
-    .siwb .psect {
-      display: flex; align-items: center; gap: 8px; margin: 14px 0 0;
-      font-size: 11px; font-weight: 700; letter-spacing: .14em;
-      text-transform: uppercase; color: #67e8f9;
-    }
-    .siwb .psect.warn { color: #fbbf24; }
-    .siwb .tblsetup { display: inline-flex; align-items: center; gap: 7px; }
-    .siwb .tblsetup .pbar { flex: 0 0 46px; width: 46px; }
-    .siwb td.pincol { width: 1%; padding-right: 0; }
-    .siwb .hero { padding: 26px; }
-    .siwb .hero h3 { font-size: 13px; }
-    .siwb .hero p { max-width: 62ch; font-size: 13px; }
-    .siwb .formcard { max-width: 780px; }
     @media (prefers-reduced-motion: reduce) {
-      .siwb, .siwb .banner, .siwb .spin { animation: none !important; }
-      .siwb .card, .siwb .projcard, .siwb .tab, .siwb button, .siwb input[type=text], .siwb .pfill, .siwb .foreman .grip::after { transition: none !important; }
+      .siwb .banner, .siwb .spin { animation: none !important; }
     }
   `;
   document.head.append(s);
@@ -1043,8 +1051,9 @@ function newProjectForm() {
       "config-emit — emit the harness config into the project"),
     h("option", { value: "aidlc" },
       "aidlc — deploy the AIDLC scaffold from a source"),
-    h("option", { value: "gas-town" },
-      "gas-town — gt/br rig setup (only while NOT radar-connected)"));
+    h("option", { value: "gas-city" },
+      "gas-city — gc/bd rig setup + workflow verification "
+      + "(only while NOT radar-connected)"));
   const srcKind = h("select", { name: "src_kind", "aria-label": "aidlc source kind" },
     h("option", { value: "path" }, "local path"),
     h("option", { value: "git" }, "git repo"));
@@ -1079,7 +1088,7 @@ function newProjectForm() {
         crew: fd.get("crew"), radar: fd.get("radar") === "on",
       };
       const approach = fd.get("approach");
-      if (approach === "config-emit" || approach === "gas-town") {
+      if (approach === "config-emit" || approach === "gas-city") {
         body.provisioning = { approach };
       } else if (approach === "aidlc") {
         body.provisioning = {
@@ -1148,39 +1157,261 @@ function importForm() {
 
 function openProject(id) {
   state.project = id;
-  state.subtab = "overview";
   state.projForm = null;
   render();
 }
 
+/**
+ * The one-page project console (WS3). A sticky header with status pills
+ * over a dense grid of live cards — the whole project, no sub-tabs.
+ * Everything read-only rides in ONE fetch (GET /projects/{id}/console);
+ * /setup rides alongside for the NAMED pipeline steps (the console's own
+ * steps carry ids only), and GitHub identities (best-effort) feed the
+ * owner pick-list in the update drawer. Heavy editors live in lazy
+ * drawers below the grid.
+ */
 function projectView() {
-  const subs = ["overview", "setup", "config", "generate", "workflow"];
-  return h("div", {},
-    h("div", { class: "subbar" },
-      h("button", {
-        class: "tab",
-        onclick: () => { state.project = null; render(); },
-      }, "← projects"),
-      subs.map((s) =>
-        h("button", {
-          class: "tab" + (state.subtab === s ? " on" : ""),
-          type: "button",
-          "aria-pressed": String(state.subtab === s),
-          onclick: () => { state.subtab = s; render(); },
-        }, s)),
-      h("span", { class: "pid" }, state.project)),
-    state.subtab === "overview" ? overview()
-      : state.subtab === "setup" ? setup()
-        : state.subtab === "config" ? projectConfig()
-          : state.subtab === "generate" ? generateView()
-            : workflowView());
+  const pid = state.project;
+  const box = h("div", {}, loading("console"));
+  Promise.all([
+    api(`/projects/${pid}/console`),
+    api(`/projects/${pid}/setup`).catch(() => null),
+    api("/github/identity").catch(() => null),
+  ])
+    .then(([c, steps, ident]) => {
+      const proj = c.project || {};
+      const named = (steps && steps.length)
+        ? steps : ((c.state || {}).steps || []);
+      box.replaceChildren(
+        h("div", { class: "chead" },
+          h("button", {
+            class: "ghost",
+            onclick: () => { state.project = null; render(); },
+          }, "← projects"),
+          h("h2", { class: "cname" }, proj.name || pid),
+          h("span", { class: "cpills" },
+            Object.entries((c.state || {}).chips || {}).map(([k, v]) =>
+              h("span", { class: "chip " + v, title: k + " status" }, k)),
+            h("span", { class: "pid" }, pid))),
+        h("div", { class: "cgrid" },
+          h("div", { class: "card", style: "grid-column: 1 / -1" },
+            h("h3", {}, "Setup pipeline"),
+            h("p", { class: "muted" },
+              "Run steps individually or in order; steps can be toggled "
+              + "off to skip them (idempotent — safe to re-run). "
+              + "git-baseline's status is verified live against GitHub, "
+              + "not remembered."),
+            pipelineView(named, pid)),
+          radarCard(pid, c),
+          repoCard(c),
+          intelCard(c),
+          provisionCard(pid, proj, c),
+          configGenerateCard(pid, proj)),
+        drawer("Update record", () => updForm(proj, ident)),
+        drawer("Workflow (durable DAG)", workflowView),
+        drawer("Danger zone", () => dangerCard(proj)));
+    })
+    .catch((e) => box.replaceChildren(errBox(e.message)));
+  return box;
+}
+
+/** Lazy drawer: the body is built on first open only (never on a closed
+ *  render), so heavy editors cost nothing until asked for. */
+function drawer(title, makeBody) {
+  const body = h("div", { class: "drawerbody" });
+  const det = h("details", { class: "drawer" },
+    h("summary", {}, title), body);
+  let built = false;
+  det.addEventListener("toggle", () => {
+    if (det.open && !built) { built = true; body.replaceChildren(makeBody()); }
+  });
+  return det;
+}
+
+/** Issue Radar: registry facts, crews, and the one-click register —
+ *  "hey it's in issue radar now, easy peasy". */
+function radarCard(pid, c) {
+  const r = c.radar || {};
+  const crews = r.crews || [];
+  const repo = (c.project || {}).repo || {};
+  const regBtn = h("button", {},
+    r.connected ? "Re-verify in Issue Radar" : "Register with Issue Radar");
+  regBtn.onclick = async () => {
+    regBtn.disabled = true;
+    try {
+      const out = await api(`/projects/${pid}/radar/register`,
+        { method: "POST" });
+      // render() first, then banner() — render replaces root's children;
+      // the re-fetch re-reads the registry, so the pill turns green only
+      // if the write actually stuck
+      render();
+      banner(out.note || ("registered " + out.owner + "/" + out.repo), "ok");
+    } catch (e) { banner(e.message); regBtn.disabled = false; }
+  };
+  return h("div", { class: "card" },
+    h("h3", {}, "Issue Radar"),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "status"),
+      h("span", { class: "v" },
+        h("span", {
+          class: "chip " + (r.connected ? "green" : "amber"),
+        }, r.connected ? "connected" : "not connected"),
+        r.note ? h("span", { class: "muted" }, " — " + r.note) : null)),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "config"),
+      h("span", { class: "v" },
+        h("code", {}, r.config_path || "?"),
+        r.config_exists ? null
+          : h("span", { class: "muted" }, " — missing; register creates it"))),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "crews"),
+      h("span", { class: "v" }, String(crews.length))),
+    crews.length
+      ? h("div", { class: "tblwrap" },
+          h("table", {},
+            h("tr", {}, h("th", { scope: "col" }, "crew"),
+              h("th", { scope: "col" }, "agent"),
+              h("th", { scope: "col" }, "model"),
+              h("th", { scope: "col" }, "enabled"),
+              h("th", { scope: "col" }, "max open")),
+            crews.map((cr) => h("tr", {},
+              h("td", {}, cr.name || cr.id),
+              h("td", {}, cr.agent || "—"),
+              h("td", {}, cr.model || "—"),
+              h("td", {}, cr.enabled === false ? "no" : "yes"),
+              h("td", {}, cr.max_open == null ? "—" : String(cr.max_open))))))
+      : emptyBox("no crews on "
+          + ((repo.owner || "?") + "/" + (repo.repo || "?")) + " yet"),
+    h("div", { class: "btnrow" }, regBtn),
+    h("span", { class: "hint" },
+      "one click: additive, locked write into Issue Radar's own "
+      + "config.json under its own lock — never touches other rows"));
+}
+
+/** Repo & git facts, straight from the folder on disk (read-only). */
+function repoCard(c) {
+  const d = c.detect;
+  if (!d) {
+    return h("div", { class: "card" },
+      h("h3", {}, "Repo & git"),
+      emptyBox("no project folder set — add one in Update record"));
+  }
+  if (d.error) {
+    return h("div", { class: "card" },
+      h("h3", {}, "Repo & git"), errBox(d.error));
+  }
+  const remotes = Object.entries(d.remotes || {});
+  return h("div", { class: "card" },
+    h("h3", {}, "Repo & git"),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "folder"),
+      h("span", { class: "v" }, h("code", {}, d.path))),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "git"),
+      h("span", { class: "v" },
+        d.is_git
+          ? h("span", { class: "chip green" }, "repo")
+          : h("span", { class: "chip amber" }, "not git"),
+        d.baseline ? h("span", { class: "pidmono" }, " " + d.baseline) : null)),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "github"),
+      h("span", { class: "v" },
+        d.github_remote
+          ? h("code", {}, d.github_remote)
+          : h("span", { class: "muted" }, "no origin remote"))),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "remotes"),
+      h("span", { class: "v" },
+        remotes.length
+          ? remotes.map(([name, url]) => h("span", {
+              class: "pidmono", style: "display: block",
+            }, name + " → " + url))
+          : h("span", { class: "muted" }, "none"))),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "marker"),
+      h("span", { class: "v" },
+        d.marker
+          ? h("span", { class: "chip green" }, "workbench marker")
+          : h("span", { class: "chip dim" }, "none"))),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "harnesses"),
+      h("span", { class: "v" },
+        Object.entries(d.harnesses || {}).map(([name, on]) =>
+          h("span", { class: "chip " + (on ? "green" : "dim") }, name)))));
+}/** Bounded project intelligence: what's on disk, what runs here. Never
+ *  fake-green — every detection names the marker or tool that proved it. */
+function intelCard(c) {
+  const it = c.intel;
+  if (!it) {
+    return h("div", { class: "card" },
+      h("h3", {}, "Project intelligence"),
+      emptyBox("no project folder set"));
+  }
+  if (it.error || !it.exists) {
+    return h("div", { class: "card" },
+      h("h3", {}, "Project intelligence"),
+      errBox(it.error || "folder not found"));
+  }
+  const walk = it.walk || {};
+  const exts = it.extensions || {};
+  const top = it.top || [];
+  const eco = it.ecosystems || {};
+  const ecoBlock = (title, e, tail) => h("div", { class: "eco" },
+    h("div", { class: "eh" },
+      h("b", {}, title),
+      h("span", { class: "chip " + (e && e.detected ? "green" : "dim") },
+        e && e.detected ? "detected" : "absent"),
+      tail || null),
+    e && e.markers && e.markers.length
+      ? h("ul", {}, e.markers.map((m) => h("li", {}, m)))
+      : null);
+  const tool = (t) => !t
+    ? h("span", { class: "muted" }, "?")
+    : h("span", { class: "muted" },
+        t.on_path
+          ? ("on PATH" + (t.version ? " · " + t.version : "")
+             + (t.note ? " · " + t.note : ""))
+          : "not on PATH");
+  const gc = eco.gas_city || {};
+  return h("div", { class: "card" },
+    h("h3", {}, "Project intelligence"),
+    h("div", { class: "kv" },
+      h("span", { class: "k" }, "scanned"),
+      h("span", { class: "v" },
+        String(walk.files || 0) + " files"
+        + (walk.truncated ? " (capped)" : "")
+        + " · depth-capped, heavy dirs skipped")),
+    top.length ? h("div", { class: "kv" },
+      h("span", { class: "k" }, "top level"),
+      h("span", { class: "v" },
+        top.map((t) => h("span", {
+          class: "chip dim",
+          title: t.kind + (t.bytes != null ? " · " + t.bytes + " B" : ""),
+        }, t.name)),
+        it.top_truncated ? h("span", { class: "muted" }, " …truncated") : null))
+      : null,
+    Object.keys(exts).length ? h("div", { class: "kv" },
+      h("span", { class: "k" }, "extensions"),
+      h("span", { class: "v" },
+        Object.entries(exts).map(([e, n]) =>
+          h("span", { class: "chip dim" }, e + " ×" + n))))
+      : null,
+    h("h4", {}, "Ecosystems"),
+    ecoBlock("AIDLC", eco.aidlc, tool(eco.aidlc && eco.aidlc.tool)),
+    ecoBlock("Beads", eco.beads, null),
+    ecoBlock("Gas City", gc,
+      h("span", {}, tool(gc.tool_gc), " ", tool(gc.tool_bd))),
+    gc.rigs && gc.rigs.length
+      ? h("ul", {}, gc.rigs.map((r) => h("li", {}, r)))
+      : (gc.rig_note
+          ? h("p", { class: "muted", style: "margin: 4px 0 0" }, gc.rig_note)
+          : null));
 }
 
 /**
  * The setup pipeline as a vertical stepper: status rail + dot per step,
  * name / id / status chip, note underneath, and — when `pid` is given —
- * run and disable actions on the right. Read-only when pid is null
- * (the Overview tab); Setup passes the project id.
+ * run and disable actions on the right. Read-only when pid is null.
  */
 function pipelineView(steps, pid) {
   if (!steps || !steps.length) {
@@ -1244,23 +1475,6 @@ function pipelineView(steps, pid) {
   }));
 }
 
-function overview() {
-  const box = h("div", { class: "card" }, loading("state"));
-  api(`/projects/${state.project}/state`)
-    .then((st) => box.replaceChildren(
-      h("h3", {}, "Dependency chips"),
-      h("div", { class: "btnrow" }, Object.entries(st.chips).map(([k, v]) =>
-        h("span", { class: "chip " + v }, k))),
-      h("h3", {}, "Setup pipeline"),
-      pipelineView(st.steps, null),
-      h("p", { class: "muted" },
-        "Run individual steps from the Setup tab; the pipeline is "
-        + "idempotent. git-baseline is re-verified live against GitHub on "
-        + "every view — a stale 'done' can't stick.")))
-    .catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
-}
-
 function updForm(proj, ident) {
   const f = (name, label, val) =>
     h("label", { class: "f" }, label + " ",
@@ -1308,50 +1522,6 @@ function updForm(proj, ident) {
     h("button", {}, "Save"));
 }
 
-function setup() {
-  const box = h("div", {}, loading("setup"));
-  Promise.all([
-    api(`/projects/${state.project}/setup`),
-    api(`/projects/${state.project}`),
-    // identities for the owner pick-list; null when OAuth has none (or down)
-    api("/github/identity").catch(() => null),
-  ])
-    .then(([steps, proj, ident]) => box.replaceChildren(
-      h("div", { class: "card" },
-        h("h3", {}, "Setup pipeline"),
-        h("p", { class: "muted" },
-          "Run steps individually or in order; steps can be toggled off to " +
-          "skip them (idempotent — safe to re-run). git-baseline's status is " +
-          "verified live against GitHub, not remembered."),
-        pipelineView(steps, state.project)),
-      h("div", { class: "card formcard" },
-        h("h3", {}, "Update project"),
-        h("p", { class: "muted" },
-          "Fix the record in place — no recreate needed. With owner+repo "
-          + "set, the git-baseline step commits what's on disk, creates the "
-          + "GitHub repo (private, empty) and pushes — it needs a GitHub "
-          + "token (Settings → GitHub)."),
-        updForm(proj, ident)),
-      h("div", { class: "card dangercard" },
-        h("h3", { class: "danger-h" }, "Danger"),
-        h("p", { class: "muted" },
-          "Drops the record from the workbench. The local folder is never "
-          + "touched unless you explicitly choose to delete it — that takes "
-          + "typing the project id."),
-        removeFlow(proj.id, proj.path, async (deleteFiles) => {
-          const r = await api(`/projects/${proj.id}/remove`, {
-            method: "POST", body: { delete_files: deleteFiles } });
-          // render() first, then banner() — render replaces root's children,
-          // so a banner prepended before it would be wiped instantly
-          state.project = null;
-          state.tab = "projects";
-          render();
-          banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
-        }))))
-    .catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
-}
-
 // --- generation ---------------------------------------------------------------
 // Harness ids come from the registry (GET /harnesses: built-ins + custom
 // harnesses) — the UI never hardcodes them. The cache is refreshed whenever
@@ -1385,162 +1555,131 @@ function harnessChips(specs, chosen) {
   return row;
 }
 
-function generateView() {
-  const box = h("div", { class: "card" }, loading("project + registry"));
-  const chosen = new Set();
-  const preview = h("div", {});
-  const confirmSlot = h("span", { class: "btnrow" });
-  const runBtn = h("button", { style: "margin-top: 8px", disabled: "disabled" },
-    "preview first");
-  let lastPlan = null;
-
-  const doPreview = async () => {
-    if (!chosen.size) { banner("pick at least one harness"); return; }
-    preview.replaceChildren(loading("preview"));
-    runBtn.disabled = true;
-    runBtn.textContent = "preview first";
-    lastPlan = null;
-    try {
-      const p = await api(`/projects/${state.project}`);
-      const plan = await api("/generate/preview", {
-        method: "POST",
-        body: { project: p.id, harnesses: [...chosen] },
-      });
-      lastPlan = plan;
-      preview.replaceChildren(
-        h("h3", {}, "Generate preview"),
-        h("p", { class: "muted" },
-          "loadout " + plan.loadout + " · " + plan.items + " items · " +
-          plan.files.length + " files across: " + plan.harnesses.join(", ")),
-        plan.files.length
-          ? h("div", { class: "tblwrap" },
-            h("table", {},
-              h("tr", {}, h("th", { scope: "col" }, "path"),
-                h("th", { scope: "col" }, "emitter")),
-              plan.files.map((f) => h("tr", {},
-                h("td", {}, f.path), h("td", { class: "muted" }, f.emitter)))))
-          : emptyBox("no files — the loadout resolved to zero items"),
-        h("div", { class: "btnrow", style: "margin-top: 8px" }, runBtn, confirmSlot));
-      runBtn.disabled = false;
-      runBtn.textContent = "write + commit";
-    } catch (e) {
-      preview.replaceChildren(errBox(e.message));
-    }
-  };
-
-  runBtn.onclick = () => {
-    if (!lastPlan) return;
-    confirmSlot.replaceChildren(confirmRow(
-      "Write " + lastPlan.files.length + " files into the project and git-commit?",
-      "yes, write", async () => {
-        confirmSlot.replaceChildren();
+/**
+ * Loadout + harness selection + generation, on one card. The loadout and
+ * harness chips persist to the project record; generate is a per-run
+ * override on top of the selection (preview first, then write + commit).
+ */
+function configGenerateCard(pid, proj) {
+  const box = h("div", { class: "card" }, loading("config"));
+  Promise.all([api("/loadouts"), harnessList()])
+    .then(([loadouts, specs]) => {
+      const curRef = (proj.loadout || {}).ref || "core";
+      const loSel = h("select", { "aria-label": "loadout" });
+      const ids = loadouts.map((lo) => lo.id);
+      if (!ids.includes(curRef)) ids.unshift(curRef); // defensive: keep current visible
+      loSel.replaceChildren(...ids.map((id) => {
+        const lo = loadouts.find((l) => l.id === id);
+        return h("option", { value: id }, (lo && lo.name) || id);
+      }));
+      loSel.value = curRef;
+      const saveLo = h("button", {}, "Save loadout");
+      saveLo.onclick = async () => {
         try {
-          const r = await api("/generate/run", {
-            method: "POST",
-            body: { project: state.project, harnesses: lastPlan.harnesses },
+          await api(`/loadouts/${encodeURIComponent(loSel.value)}/assign`, {
+            method: "POST", body: { project: proj.id },
           });
-          banner("generated: " + r.written.length + " files" +
-            (r.committed ? " (committed)" : ""), "ok");
+          banner("loadout assigned: " + loSel.value, "ok");
           render();
         } catch (e) { banner(e.message); }
-      }));
-  };
+      };
 
-  Promise.all([api(`/projects/${state.project}`), harnessList()])
-    .then(([p, specs]) => {
-      // the project is the first-class citizen: its own harness selection
-      // is the default target set. Toggling here is a per-run override —
-      // persist changes permanently in the Config sub-tab.
-      chosen.clear();
-      for (const hid of (p.harnesses || ["universal"])) chosen.add(hid);
+      // harness selection — persisted on the project record; the generate
+      // chips below default to it (an explicit pick there is per-run only)
+      const chosen = new Set(proj.harnesses || ["universal"]);
+      const saveH = h("button", {}, "Save harnesses");
+      saveH.onclick = async () => {
+        try {
+          await api(`/projects/${proj.id}/update`, {
+            method: "POST", body: { harnesses: [...chosen] },
+          });
+          banner(chosen.size
+            ? "harnesses saved: " + [...chosen].join(", ")
+            : "harnesses saved (empty falls back to universal)", "ok");
+          render();
+        } catch (e) { banner(e.message); }
+      };
+
+      // generate: preview exactly what lands where, then write + commit
+      const preview = h("div", {});
+      const confirmSlot = h("span", { class: "btnrow" });
+      const runBtn = h("button", { disabled: "disabled" }, "preview first");
+      let lastPlan = null;
+      const doPreview = async () => {
+        if (!chosen.size) { banner("pick at least one harness"); return; }
+        preview.replaceChildren(loading("preview"));
+        runBtn.disabled = true;
+        runBtn.textContent = "preview first";
+        lastPlan = null;
+        try {
+          const plan = await api("/generate/preview", {
+            method: "POST",
+            body: { project: proj.id, harnesses: [...chosen] },
+          });
+          lastPlan = plan;
+          preview.replaceChildren(
+            h("h4", {}, "Generate preview"),
+            h("p", { class: "muted" },
+              "loadout " + plan.loadout + " · " + plan.items + " items · " +
+              plan.files.length + " files across: " + plan.harnesses.join(", ")),
+            plan.files.length
+              ? h("div", { class: "tblwrap" },
+                  h("table", {},
+                    h("tr", {}, h("th", { scope: "col" }, "path"),
+                      h("th", { scope: "col" }, "emitter")),
+                    plan.files.map((f) => h("tr", {},
+                      h("td", {}, f.path), h("td", { class: "muted" }, f.emitter)))))
+              : emptyBox("no files — the loadout resolved to zero items"),
+            h("div", { class: "btnrow" }, runBtn, confirmSlot));
+          runBtn.disabled = false;
+          runBtn.textContent = "write + commit";
+        } catch (e) {
+          preview.replaceChildren(errBox(e.message));
+        }
+      };
+      runBtn.onclick = () => {
+        if (!lastPlan) return;
+        confirmSlot.replaceChildren(confirmRow(
+          "Write " + lastPlan.files.length + " files into the project and git-commit?",
+          "yes, write", async () => {
+            confirmSlot.replaceChildren();
+            try {
+              const r = await api("/generate/run", {
+                method: "POST",
+                body: { project: pid, harnesses: lastPlan.harnesses },
+              });
+              banner("generated: " + r.written.length + " files" +
+                (r.committed ? " (committed)" : ""), "ok");
+              render();
+            } catch (e) { banner(e.message); }
+          }));
+      };
+
       box.replaceChildren(
-        h("h3", {}, "Generate harness files"),
-        h("p", { class: "muted" },
-          "Compose the project's library loadout into harness-specific "
-          + "files. The chips default to the project's own harness "
-          + "selection; preview shows exactly what lands where, and "
-          + "writing commits to git."),
+        h("h3", {}, "Loadout & harnesses"),
+        h("label", { class: "f" }, "Loadout ", loSel, " ", saveLo),
+        h("h4", {}, "Target harnesses"),
         harnessChips(specs, chosen),
+        h("div", { class: "btnrow" }, saveH,
+          h("span", { class: "muted" },
+            chosen.size ? "" : "empty selection falls back to universal")),
+        h("h4", {}, "Generate harness files"),
+        h("p", { class: "muted" },
+          "Compose the loadout into harness-specific files — the chips "
+          + "default to the project's own selection; preview shows exactly "
+          + "what lands where, writing commits to git."),
         h("div", { class: "btnrow" },
           h("button", { onclick: doPreview }, "preview")),
         preview);
     })
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
-}
-
-// --- project config (WS-D): loadout, harness selection, provisioning --------
-// The project is the first-class citizen: it picks its loadout, its target
-// harnesses, and (optionally) how it gets provisioned. Everything here is
-// live-verified — the provisioning status is re-checked on every view, so
-// a stale "done" can't stick.
-function projectConfig() {
-  const box = h("div", {}, loading("project config"));
-  Promise.all([
-    api(`/projects/${state.project}`),
-    api("/loadouts"),
-    harnessList(),
-  ])
-    .then(([proj, loadouts, specs]) => box.replaceChildren(
-      h("div", { class: "cards" },
-        configCard(proj, loadouts, specs),
-        provisionCard(proj))))
-    .catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
-}
-
-function configCard(proj, loadouts, specs) {
-  const curRef = (proj.loadout || {}).ref || "core";
-  const loSel = h("select", { "aria-label": "loadout" });
-  const ids = loadouts.map((lo) => lo.id);
-  if (!ids.includes(curRef)) ids.unshift(curRef); // defensive: keep current visible
-  loSel.replaceChildren(...ids.map((id) => {
-    const lo = loadouts.find((l) => l.id === id);
-    return h("option", { value: id }, (lo && lo.name) || id);
-  }));
-  loSel.value = curRef;
-  const saveLo = h("button", {}, "Save loadout");
-  saveLo.onclick = async () => {
-    try {
-      await api(`/loadouts/${encodeURIComponent(loSel.value)}/assign`, {
-        method: "POST", body: { project: proj.id },
-      });
-      banner("loadout assigned: " + loSel.value, "ok");
-      render();
-    } catch (e) { banner(e.message); }
-  };
-
-  // harness selection — persisted on the project record (the generate tab
-  // defaults to it; an explicit pick there is only a per-run override)
-  const chosen = new Set(proj.harnesses || ["universal"]);
-  const saveH = h("button", {}, "Save harnesses");
-  saveH.onclick = async () => {
-    try {
-      await api(`/projects/${proj.id}/update`, {
-        method: "POST", body: { harnesses: [...chosen] },
-      });
-      banner(chosen.size
-        ? "harnesses saved: " + [...chosen].join(", ")
-        : "harnesses saved (empty falls back to universal)", "ok");
-      render();
-    } catch (e) { banner(e.message); }
-  };
-
-  return h("div", { class: "card" },
-    h("h3", {}, "Project configuration"),
-    h("p", { class: "muted" },
-      "Global library items resolve through the project's loadout; the "
-      + "harness chips choose where generation lands (item.harnesses "
-      + "targeting still applies per item)."),
-    h("label", { class: "f" }, "Loadout ", loSel, " ", saveLo),
-    h("h4", {}, "Target harnesses"),
-    harnessChips(specs, chosen),
-    h("div", { class: "btnrow" }, saveH,
-      h("span", { class: "muted" },
-        chosen.size ? "" : "empty selection falls back to universal")));
-}
-
-function provisionCard(proj) {
+}/**
+ * Provisioning: pick the approach, save it on the record, run the step.
+ * The live status comes from the console fetch (c.provision) — no second
+ * round-trip; save/run re-render the whole console so nothing goes stale.
+ */
+function provisionCard(pid, proj, c) {
   const prov = proj.provisioning || {};
   const approachSel = h("select", { "aria-label": "provisioning approach" },
     h("option", { value: "" }, "none — unprovisioned"),
@@ -1548,8 +1687,9 @@ function provisionCard(proj) {
       "config-emit — emit the harness config into the project"),
     h("option", { value: "aidlc" },
       "aidlc — deploy the AIDLC scaffold from a source"),
-    h("option", { value: "gas-town" },
-      "gas-town — gt/br rig setup (only while NOT radar-connected)"));
+    h("option", { value: "gas-city" },
+      "gas-city — gc/bd rig setup + workflow verification "
+      + "(only while NOT radar-connected)"));
   approachSel.value = prov.approach || "";
   const src = prov.source || {};
   const srcKind = h("select", { "aria-label": "aidlc source kind" },
@@ -1574,20 +1714,11 @@ function provisionCard(proj) {
   srcKind.addEventListener("change", syncFields);
   syncFields();
 
-  const statusBox = h("div", {});
-  const refreshStatus = () => {
-    statusBox.replaceChildren(loading("provision status"));
-    api(`/projects/${proj.id}/provision`)
-      .then((d) => statusBox.replaceChildren(provisionStatus(d)))
-      .catch((e) => statusBox.replaceChildren(errBox(e.message)));
-  };
-  refreshStatus();
-
   const saveBtn = h("button", {}, "Save provisioning");
   saveBtn.onclick = async () => {
     const approach = approachSel.value;
     let block = null;
-    if (approach === "config-emit" || approach === "gas-town") {
+    if (approach === "config-emit" || approach === "gas-city") {
       block = { approach };
     } else if (approach === "aidlc") {
       block = {
@@ -1598,12 +1729,13 @@ function provisionCard(proj) {
       };
     }
     try {
-      await api(`/projects/${proj.id}/update`, {
+      await api(`/projects/${pid}/update`, {
         method: "POST", body: { provisioning: block },
       });
+      // render() first, then banner() — render replaces root's children
+      render();
       banner(block ? "provisioning set: " + block.approach
         : "provisioning removed (unprovisioned)", "ok");
-      refreshStatus();
     } catch (e) { banner(e.message); }
   };
 
@@ -1611,14 +1743,15 @@ function provisionCard(proj) {
   runBtn.onclick = async () => {
     runBtn.disabled = true;
     try {
-      const out = await api(`/projects/${proj.id}/setup/run`,
+      const out = await api(`/projects/${pid}/setup/run`,
         { method: "POST", body: { step: "provisioning" } });
       const r = (out || [])[0] || {};
+      render();
       banner("provisioning: " + (r.status || "?")
         + (r.note ? " — " + r.note : ""),
         r.status === "done" ? "ok" : r.status === "failed" ? "error" : "warn");
     } catch (e) { banner(e.message); }
-    finally { runBtn.disabled = false; refreshStatus(); }
+    finally { runBtn.disabled = false; }
   };
 
   return h("div", { class: "card" },
@@ -1627,14 +1760,14 @@ function provisionCard(proj) {
       "Optional per-project configuration — none means unprovisioned. "
       + "config-emit writes the loadout/harness config into the project "
       + "folder; aidlc deploys a scaffold from a per-project source; "
-      + "gas-town is only offered while the project is NOT connected in "
-      + "Issue Radar (the live check decides — a radar-connected project "
-      + "refuses the run)."),
+      + "gas-city sets up a gc/bd rig and is only offered while the "
+      + "project is NOT connected in Issue Radar (the live check decides "
+      + "— a radar-connected project refuses the run)."),
     h("label", { class: "f" }, "Approach ", approachSel),
     aidlcFields,
     h("div", { class: "btnrow" }, saveBtn, runBtn),
     h("h4", {}, "Live status"),
-    statusBox);
+    provisionStatus(c.provision || {}));
 }
 
 function provisionStatus(d) {
@@ -1658,9 +1791,27 @@ function provisionStatus(d) {
     bits.length ? h("p", { class: "muted" }, bits.join(" · ")) : null);
 }
 
-// --- workflow (WS4) -----------------------------------------------------------
+/** Danger zone: drop the record; the folder's fate is always stated. */
+function dangerCard(proj) {
+  return h("div", {},
+    h("p", { class: "muted" },
+      "Drops the record from the workbench. The local folder is never "
+      + "touched unless you explicitly choose to delete it — that takes "
+      + "typing the project id."),
+    removeFlow(proj.id, proj.path, async (deleteFiles) => {
+      const r = await api(`/projects/${proj.id}/remove`, {
+        method: "POST", body: { delete_files: deleteFiles } });
+      // render() first, then banner() — render replaces root's children
+      state.project = null;
+      state.tab = "projects";
+      render();
+      banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
+    }));
+}
+
+// --- workflow (durable DAG) ----------------------------------------------------
 function workflowView() {
-  const box = h("div", { class: "card" }, loading("workflow"));
+  const box = h("div", {}, loading("workflow"));
   const ta = h("textarea", { rows: "14", "aria-label": "workflow graph JSON" },
     JSON.stringify({
       nodes: [
@@ -1708,7 +1859,6 @@ function workflowView() {
           act);
       };
       box.replaceChildren(
-        h("h3", {}, "Workflow (durable DAG)"),
         h("p", { class: "muted" },
           "Node types: trigger · llm (127.0.0.1:1234) · http · code · logic · human-approve. " +
           "Runs resume across sessions; a node's input hash prevents re-firing succeeded work."),
@@ -1740,11 +1890,11 @@ function workflowView() {
         h("h4", {}, "runs (" + runs.length + ")"),
         runs.length
           ? h("div", { class: "tblwrap" },
-            h("table", {},
-              h("tr", {}, h("th", { scope: "col" }, "run"),
-                h("th", { scope: "col" }, "status"),
-                h("th", { scope: "col" }, "nodes"), h("th", { scope: "col" }, "")),
-              runs.map(runRow)))
+              h("table", {},
+                h("tr", {}, h("th", { scope: "col" }, "run"),
+                  h("th", { scope: "col" }, "status"),
+                  h("th", { scope: "col" }, "nodes"), h("th", { scope: "col" }, "")),
+                runs.map(runRow)))
           : emptyBox("no runs yet — save a graph, then start a run"));
     })
     .catch((e) => box.replaceChildren(errBox(e.message)));
