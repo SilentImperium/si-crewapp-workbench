@@ -3,7 +3,7 @@
 Versioning is git, not snapshots: every change is committed + pushed into
 the library's own repo (backend/libraryrepo.py).
 
-Filter semantics (locked, canonical-model §2.2): an item is in a loadout iff
+Filter semantics: an item is in a loadout iff
 it matches *any* include entry AND *no* exclude entry. Includes match by
 exact id, or by type (+ optional tag). Excludes always win.
 """
@@ -149,8 +149,8 @@ def assign_loadout(store, project, loadout_ref):
     return store.save(mut)
 
 
-# First-run seed: the Foreman is an agent *defined in the Library itself*
-# (PLAN §6), and every project's default loadout ref is "core".
+# First-run seed: the Foreman is an agent *defined in the Library itself*,
+# and every project's default loadout ref is "core".
 DEFAULT_SEED_ITEMS = [
     {
         "id": "agents.foreman", "type": "agents", "name": "Foreman",
@@ -162,7 +162,7 @@ DEFAULT_SEED_ITEMS = [
             "checks, harness provisioning, and library generation. "
             "Issue execution itself lives in Kiro Crew (Issue Radar).\n\n"
             "Runs on local inference (127.0.0.1:1234) and never manages "
-            "the inference server (PLAN §9).\n"},
+            "the inference server.\n"},
     },
 ]
 DEFAULT_SEED_LOADOUTS = [

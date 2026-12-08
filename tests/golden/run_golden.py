@@ -24,8 +24,8 @@ import emitters  # noqa: E402
 
 EXPECTED_DIR = os.path.join(HERE, "expected")
 
-# One item of every canonical type, plus a targeting hint (canonical-model
-# §2.1: item.harnesses non-empty → emitted only to the harnesses it names).
+# One item of every canonical type, plus a targeting hint:
+# item.harnesses non-empty → emitted only to the harnesses it names.
 FIXTURE_ITEMS = [
     {"id": "rules.style", "type": "rules", "name": "Style",
      "content": {"inline": "Follow the style guide."}},

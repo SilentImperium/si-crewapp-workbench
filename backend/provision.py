@@ -1,4 +1,4 @@
-"""Provisioning: the optional per-project configuration (canonical-model §3).
+"""Provisioning: the optional per-project configuration.
 
 ``project.provisioning`` is null by default (unprovisioned). Otherwise it
 carries an approach plus per-approach config:

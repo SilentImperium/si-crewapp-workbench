@@ -3,7 +3,7 @@
 // window.__kirocrew_modules before import and renders the default-exported
 // component. The component mounts this vanilla app into its own container.
 // Talks to the backend only through the gateway proxy
-// (/apps/si-crewapp-workbench/api/*) — no CORS, no direct ports (PLAN §9).
+// (/apps/si-crewapp-workbench/api/*) — no CORS, no direct ports.
 // For local dev (dev.html), set window.SI_WORKBENCH_API before load.
 const API = window.SI_WORKBENCH_API || "/apps/si-crewapp-workbench/api";
 let savedProjMode = "grid";
@@ -1043,7 +1043,7 @@ function projectFormView() {
 }
 
 function newProjectForm() {
-  // optional per-project provisioning (canonical-model §3): the picker is
+  // optional per-project provisioning: the picker is
   // the only place an approach gets chosen at create time; null = none.
   const approachSel = h("select", { name: "approach", "aria-label": "provisioning approach" },
     h("option", { value: "" }, "none — unprovisioned (default)"),

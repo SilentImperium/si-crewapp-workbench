@@ -86,7 +86,7 @@ def init(data_dir):
                 prov["approach"] = "gas-city"
             # project-contract migration: the dead loadout profile is gone
             # and every project now carries its harness selection + the
-            # optional provisioning block (canonical-model §3)
+            # optional provisioning block
             lo = proj.get("loadout")
             if isinstance(lo, dict):
                 lo.pop("profile", None)
@@ -345,7 +345,7 @@ def _route(method, path, body=None):
     if p.startswith("/projects/") and p.endswith("/radar/register") and m == "POST":
         # the one-click "hey it's in issue radar now": locked, additive
         # read-modify-write of Issue Radar's config.json under its own
-        # config lock (radar.register — contracts.md §2). The workbench
+        # config lock (radar.register). The workbench
         # store lock is NOT held across the write (network + radar lock);
         # only the resulting flag update rides in the store.
         pid = p[len("/projects/"):-len("/radar/register")]
@@ -443,7 +443,7 @@ def _route(method, path, body=None):
         if m == "GET":
             return 200, proj
 
-    # --- OAuth (PKCE, OAuth App; contracts.md §1) --------------------------
+    # --- OAuth (PKCE, OAuth App) ------------------------------------------
     if p == "/oauth/authorize" and m == "POST":
         settings = _STORE.load()["settings"]["github"]
         client_id = settings.get("client_id") or ""

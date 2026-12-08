@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Workbench MCP server (WS3) — hand-rolled JSON-RPC 2.0 over stdio.
 
-Stdlib check (PLAN §8 WS3 first step, decided): the spawned env is
+Stdlib check: the spawned env is
 stdlib-only, so there is no `mcp`/`jsonrpc` package — this is the
 hand-rolled JSON-RPC path. NDJSON framing: one JSON message per line.
 
 The Workbench Foreman (an agent *defined in the Library itself*) drives the
 workbench through this surface; it runs on local inference and never
-manages the inference server (PLAN §6, §9).
+manages the inference server.
 """
 import json
 import os
@@ -129,7 +129,7 @@ TOOL_DESC = {
     "radar.register": "One-click Issue Radar registration for the project's "
                       "owner/repo (must be set on the record): locked, "
                       "additive, live-verified write into Issue Radar's own "
-                      "config.json under its own lock (contracts.md §2). "
+                      "config.json under its own lock. "
                       "Never touches other rows.",
     "projects.verify": "Same as projects.state — everything is live-verified.",
     "setup.status": "Setup steps with live status.",

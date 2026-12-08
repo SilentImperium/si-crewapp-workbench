@@ -8,7 +8,7 @@ foreman drives exactly the same surface the forms do. The conversation
 persists in the store under doc["chat"]; the system prompt is rebuilt every
 turn and never stored.
 
-Stdlib only. Never manages the provider (PLAN §9): it only calls it.
+Stdlib only. Never manages the provider: it only calls it.
 """
 import json
 import time
@@ -44,8 +44,8 @@ The workbench tracks:
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
 watching them. The workbench reads Issue Radar's registry live; its one
-write is repo registration there (locked, additive, live-verified —
-contracts.md §2). It never edits or removes Issue Radar's other rows.
+write is repo registration there (locked, additive, live-verified). It
+never edits or removes Issue Radar's other rows.
 
 Rules of the site:
 - Read state with tools before you act; never guess ids. get_console is

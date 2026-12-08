@@ -4,8 +4,8 @@ Run state lives in the workbench store, so a fresh session can resume any
 run.
 Node execution is idempotent: each node records a deterministic input hash,
 so a re-entrant run re-runs only incomplete nodes and never re-fires an
-already-succeeded one (PLAN §7). LLM nodes consume the local inference
-endpoint (127.0.0.1:1234) — consumed, never managed (PLAN §9).
+already-succeeded one. LLM nodes consume the local inference
+endpoint (127.0.0.1:1234) — consumed, never managed.
 """
 import hashlib
 import json
@@ -20,7 +20,7 @@ INFER = "http://127.0.0.1:1234"
 def _infer_url(doc=None):
     """Provider endpoint for llm nodes and model listing. A settings override
     (settings.workflow.infer) wins; otherwise the built-in local endpoint.
-    Consumed, never managed (PLAN §9) — the workbench only ever calls it."""
+    Consumed, never managed — the workbench only ever calls it."""
     if doc is not None:
         u = (doc.get("settings", {}).get("workflow", {}) or {}).get("infer")
         if u:
@@ -33,7 +33,7 @@ def list_models(store):
 
     Returns {"models": [{"id", "owned_by"}...], "source": url}. This is a
     single GET consumed exactly like an llm node's completions call — the
-    workbench never starts, stops, or reconfigures the server (PLAN §9)."""
+    workbench never starts, stops, or reconfigures the server."""
     infer = _infer_url(store.load())
     try:
         req = urllib.request.Request(

@@ -1,8 +1,8 @@
-"""v1 single JSON store behind a swappable backend interface (PLAN §4).
+"""v1 single JSON store behind a swappable backend interface.
 
 The interface (load/save) is the design; the JSON file is the v1 backend.
 Upgrade path: a versioned SQL server once a second writer exists.
-Stdlib only — the gateway spawns this with a scrubbed env (PLAN §9).
+Stdlib only — the gateway spawns this with a scrubbed env.
 """
 import json
 import os

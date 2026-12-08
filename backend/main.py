@@ -5,7 +5,7 @@ Three adapters over one route table (api.dispatch):
 
   --dev      http.server on 127.0.0.1:<port> — development only
   --gateway  newline-delimited JSON over stdin/stdout — gateway spawn mode,
-             HMAC-verified when SI_WORKBENCH_HMAC_KEY is set (contracts.md §2)
+             HMAC-verified when SI_WORKBENCH_HMAC_KEY is set
   (host)     no flags — Kiro Crew host mode: the desktop app spawns this
              with PORT set and reverse-proxies /apps/si-crewapp-workbench/api/*
              to it, prepending /api/ (so routes are served under /api/*,
@@ -13,7 +13,7 @@ Three adapters over one route table (api.dispatch):
 
 Both dev and host modes also run a loopback-only listener
 (127.0.0.1:<oauth.port>) that receives the PKCE OAuth callback — the single
-browser→loopback exception to the no-self-managed-port rule (PLAN §9).
+browser→loopback exception to the no-self-managed-port rule.
 """
 import argparse
 import hashlib

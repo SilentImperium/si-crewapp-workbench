@@ -6,7 +6,7 @@ new tool following that pattern costs one config line, zero new code. Paths
 are best-effort per-harness conventions; the golden tests (tests/golden/)
 lock them down.
 
-Item targeting (canonical-model §2.1): an item may carry an optional
+Item targeting: an item may carry an optional
 ``harnesses`` list. Empty/absent = emitted to every target ("default: all");
 non-empty = emitted only to the harnesses it names. The filter is applied
 here, once, per target — emitters never see items they should not emit.
@@ -532,7 +532,7 @@ def list_harnesses(doc):
 
 
 def _for_harness(items, harness):
-    """Item targeting filter (canonical-model §2.1): an item with a
+    """Item targeting filter: an item with a
     non-empty ``harnesses`` list only goes to the harnesses it names;
     absent/empty means 'all harnesses'."""
     return [i for i in items
@@ -572,7 +572,7 @@ def generate_preview(store, data_dir, project, harnesses=None):
 
 
 def generate_run(store, data_dir, project, harnesses=None):
-    """Write the plan into the project and git-commit it (PLAN §4.5, locked)."""
+    """Write the plan into the project and git-commit it."""
     plan = generate_preview(store, data_dir, project, harnesses)
     root = store.load()["projects"][project].get("path", "")
     if not root:

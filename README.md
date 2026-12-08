@@ -1,9 +1,8 @@
 # SI Workbench
 
-The single, project-oriented interface for Kiro Crew. **Start here:**
-[`docs/canonical-model.md`](docs/canonical-model.md) for the data model
-and [`docs/contracts.md`](docs/contracts.md) for external contracts.
-(`PLAN.md` is the historical handoff document — superseded; see its banner.)
+The single, project-oriented interface for Kiro Crew. Start in
+[`backend/`](backend) for the data model and route table and
+[`ui/index.mjs`](ui/index.mjs) for the interface.
 
 ## Layout
 
@@ -63,14 +62,9 @@ green.
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
 watching the repos (the workbench reads Issue Radar's registry live to
 verify a project's connection; its one write is one-click repo
-registration — locked, additive, live-verified, contracts.md §2). The
-former bespoke
-beads ledger/bridge/gate has been removed (see `PLAN.md`'s superseded
-banner for the history). The UI (Projects/Library/Settings tabs, project
-Config sub-tab, Settings harness manager), the MCP server, and the
-Foreman all drive one route table — see
-[`docs/canonical-model.md`](docs/canonical-model.md) §7–8 and
-[`docs/contracts.md`](docs/contracts.md) §5–6.
+registration — locked, additive, live-verified). The UI
+(Projects/Library/Settings tabs, project Config sub-tab, Settings harness
+manager), the MCP server, and the Foreman all drive one route table.
 
 Remaining: real-mode PKCE token exchange (needs a GitHub OAuth App client
 id in `settings.github.client_id`).

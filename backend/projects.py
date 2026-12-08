@@ -1,6 +1,6 @@
 """Project registry, import detection, and the setup pipeline (WS1 1a).
 
-Read-only detection of where a folder stands (PLAN §3 "Import existing"),
+Read-only detection of where a folder stands,
 plus the v1 ``code-repo`` setup pipeline. Stdlib only.
 """
 import json
@@ -34,7 +34,7 @@ HARNESS_MARKERS = {
 MARKER_FILE = ".si-workbench.json"
 
 # Provisioning is an OPTIONAL per-project configuration: null = unprovisioned
-# (the default). Approaches (canonical-model §3):
+# (the default). Approaches:
 #   config-emit — emit harness config files into the project (WS-C)
 #   aidlc        — deploy the AIDLC scaffold from a per-project source
 #   gas-city     — Gas City rig + workflow setup (only when NOT
@@ -96,7 +96,7 @@ def _derive_pid(name):
 
 
 def detect(path):
-    """Read-only: where does this folder stand? (PLAN §3 Import)"""
+    """Read-only: where does this folder stand?"""
     r = {"path": os.path.abspath(path), "is_git": False, "remotes": {},
          "github_remote": None, "baseline": None, "marker": False,
          "harnesses": {}}
@@ -491,11 +491,10 @@ def verify_git_baseline_step(steps, store, proj, fresh=False):
 # --- Issue Radar: live registry verify + one-click register ------------------
 # Issue Radar owns $KIROCREW_HOME/apps/issue-radar/data/config.json. The
 # workbench reads it freely; it WRITES one thing only — registering a
-# repo (radar.register: locked, additive, live-verified; contracts.md §2).
+# repo (radar.register: locked, additive, live-verified).
 # A connected repo is a row in its "repos" list; a missing provider/host
 # means GitHub (Issue Radar's defaults). Absent or malformed config is
-# "not connected" — never an error, never a crash (Radar-off-tolerant,
-# contracts.md).
+# "not connected" — never an error, never a crash (Radar-off-tolerant).
 
 def _radar_config_path():
     crew_home = os.environ.get("KIROCREW_HOME") or os.path.join(
@@ -659,7 +658,7 @@ def project_state(project):
                          repo.get("repo"))
     chips = {
         "repo": "green" if repo.get("owner") else "red",
-        # Radar-off-tolerant (contracts.md): Issue Radar absent/not
+        # Radar-off-tolerant: Issue Radar absent/not
         # connected is amber, never red — the workbench does not own it.
         "radar": "green" if (entry
                              and entry.get("enabled", True) is not False)
@@ -786,7 +785,7 @@ def run_step(store, pid, step_id=None, data_dir=None):
                                             repo.get("repo"))
                 s["status"], s["note"] = status, note
             elif s["id"] == "provisioning":
-                # optional per-project configuration (canonical-model §3):
+                # optional per-project configuration:
                 # null = unprovisioned (say so honestly); otherwise run
                 # the configured approach. gas-city is gated on the live
                 # radar check first — the two orchestration models are

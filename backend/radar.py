@@ -3,7 +3,7 @@
 The workbench's ONLY write into Issue Radar's territory is registering a
 project's repo in Issue Radar's ``config.json`` — a locked, additive,
 read-modify-write that mirrors Issue Radar's own ``add_connected_repo``
-row shape exactly (contracts.md §2). It never deletes, edits, or reorders
+row shape exactly. It never deletes, edits, or reorders
 any other row, never touches other top-level config keys, and is
 idempotent. Everything else in this module is read-only. Stdlib only.
 
