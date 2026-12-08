@@ -35,6 +35,12 @@ TOOLS = {
                         lambda a: {"delete_files": bool(a.get("delete_files"))}),
     "projects.state": ("GET", lambda a: "/projects/" + a["id"] + "/state",
                        None),
+    # one-page console + Issue Radar (WS3 revamp parity)
+    "projects.console": ("GET",
+                         lambda a: "/projects/" + a["id"] + "/console", None),
+    "radar.register": ("POST",
+                       lambda a: "/projects/%s/radar/register" % a["id"],
+                       None),
     "projects.verify": ("GET", lambda a: "/projects/" + a["id"] + "/state",
                         None),
     # setup
@@ -116,6 +122,15 @@ TOOL_DESC = {
                        "only).",
     "projects.state": "Live setup status: chips (repo/radar/harnesses) + "
                       "live-verified steps.",
+    "projects.console": "The one-page project console in a single fetch: "
+                        "project record, live-verified pipeline, git + "
+                        "harness facts, bounded intel scan, Issue Radar "
+                        "registry/crews, provisioning detail.",
+    "radar.register": "One-click Issue Radar registration for the project's "
+                      "owner/repo (must be set on the record): locked, "
+                      "additive, live-verified write into Issue Radar's own "
+                      "config.json under its own lock (contracts.md §2). "
+                      "Never touches other rows.",
     "projects.verify": "Same as projects.state — everything is live-verified.",
     "setup.status": "Setup steps with live status.",
     "setup.run": "Run one setup step (git-baseline | radar-onboard | "

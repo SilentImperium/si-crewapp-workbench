@@ -48,7 +48,12 @@ write is repo registration there (locked, additive, live-verified —
 contracts.md §2). It never edits or removes Issue Radar's other rows.
 
 Rules of the site:
-- Read state with tools before you act; never guess ids.
+- Read state with tools before you act; never guess ids. get_console is
+  the whole project in one fetch (pipeline, git, intel, radar,
+  provisioning); get_intel is the bounded scan on its own.
+- Issue Radar registration is one click (register_radar): locked,
+  additive, live-verified. It needs the record's owner + repo — ask for
+  them if missing, then register.
 - Do only what the operator asks. If a request is ambiguous, ask first.
 - You can ask questions: the operator replies in this same chat window,
   in a later turn. If a value you need is missing (a project's GitHub
@@ -194,6 +199,21 @@ TOOLS = [
         "it. Targets default to the project's own harnesses.",
         {"project": _S, "harnesses": {"type": "array", "items": _S}},
         ("project",)),
+    _fn("register_radar",
+        "One-click Issue Radar registration for a project (owner + repo "
+        "must be on the record): locked, additive, live-verified write "
+        "into Issue Radar's registry — never touches other rows.",
+        {"project": _S}, ("project",)),
+    _fn("get_console",
+        "The one-page project console in one fetch: live-verified "
+        "pipeline, git + harness facts, bounded intel scan, Issue Radar "
+        "registry/crews, provisioning detail.",
+        {"project": _S}, ("project",)),
+    _fn("get_intel",
+        "Bounded project intelligence only — file walk count, top-level "
+        "entries, extension census, ecosystems (aidlc / beads / gas "
+        "city). The intel section of the console, without the rest.",
+        {"project": _S}, ("project",)),
     _fn("update_settings",
         "Merge a patch into settings, e.g. {\"github\": "
         "{\"default_owner\": \"acme\"}}. Top-level keys merge section-wise.",
@@ -434,6 +454,28 @@ def _execute(name, args, dispatch):
         if a.get("harnesses"):
             body["harnesses"] = a["harnesses"]
         return dispatch("POST", "/generate/run", body)
+    if name == "register_radar":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        return dispatch("POST",
+                        "/projects/%s/radar/register"
+                        % urllib.parse.quote(pid), None)
+    if name == "get_console":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        return dispatch("GET",
+                        "/projects/%s/console" % urllib.parse.quote(pid))
+    if name == "get_intel":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        st, payload = dispatch(
+            "GET", "/projects/%s/console" % urllib.parse.quote(pid))
+        # the intel section on its own: bounded scan without the whole
+        # console payload riding through the model
+        return (200, payload.get("intel")) if st == 200 else (st, payload)
     if name == "update_settings":
         patch = a.get("patch")
         if not isinstance(patch, dict) or not patch:

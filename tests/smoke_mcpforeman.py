@@ -1,7 +1,8 @@
 """Smoke test: WS-E agent surfaces — the MCP tool table (hand-rolled
 JSON-RPC 2.0) and the foreman's _execute route mapping, both driving the
 same api.dispatch the UI/forms use. Locks the harness.* / provision.* /
-projects.update / projects.remove tools and their argument contracts.
+projects.update / projects.remove / projects.console / radar.register
+tools and their argument contracts.
 
 Run from repo root:  python tests/smoke_mcpforeman.py
 """
@@ -158,6 +159,29 @@ check("projects.remove: ok", not err, json.dumps(payload)[:160])
 st, _ = api.dispatch("GET", "/projects/" + throw["id"])
 check("removed project is gone (404)", st == 404, str(st))
 
+# --- MCP: projects.console + radar.register (WS3 revamp parity) -------------------
+st, _ = api.dispatch("POST", "/projects/%s/update" % pid,
+                     {"owner": "acme", "repo": "demo"})
+check("console fixture: owner/repo set", st == 200, str(st))
+err, payload = call("projects.console", {"id": pid})
+check("projects.console: ok with every console section",
+      not err and all(k in payload for k in
+                      ("project", "state", "detect", "intel", "radar",
+                       "provision")), json.dumps(payload)[:200])
+check("projects.console: radar not connected yet",
+      not err and payload["radar"]["connected"] is False,
+      json.dumps(payload.get("radar"))[:200])
+err, payload = call("radar.register", {"id": pid})
+check("radar.register: ok + live-verified",
+      not err and payload.get("ok") and payload.get("verified") is True,
+      json.dumps(payload)[:200])
+err, payload = call("projects.console", {"id": pid})
+check("projects.console after register: radar connected",
+      not err and payload["radar"]["connected"] is True,
+      json.dumps(payload.get("radar"))[:200])
+err, payload = call("radar.register", {"id": "no-such-project"})
+check("radar.register unknown project: isError (404)", err)
+
 # --- foreman _execute: the same routes, chat-tool shaped -----------------------------
 def fx(name, args):
     return foreman._execute(name, args, api.dispatch)
@@ -227,6 +251,19 @@ check("generated files landed in the project folder",
       all(os.path.exists(os.path.join(proj_dir, p))
           for p in payload.get("written", []))
       and payload.get("written"))
+
+st, payload = fx("register_radar", {"project": pid})
+check("foreman register_radar: 200 (idempotent re-verify)",
+      st == 200 and payload.get("ok"), "%s %s" % (st, json.dumps(payload)[:120]))
+st, payload = fx("get_console", {"project": pid})
+check("foreman get_console: 200 with the intel section",
+      st == 200 and "intel" in payload and "radar" in payload, str(st))
+st, payload = fx("get_intel", {"project": pid})
+check("foreman get_intel: 200, the bounded scan only",
+      st == 200 and "walk" in payload and "extensions" in payload,
+      "%s %s" % (st, json.dumps(payload)[:160]))
+st, payload = fx("get_intel", {})
+check("foreman get_intel without project: 400", st == 400, str(st))
 
 # foreman tool list consistency: every _fn name is handled by _execute
 src = open(os.path.join(BACKEND, "foreman.py"), encoding="utf-8").read()
