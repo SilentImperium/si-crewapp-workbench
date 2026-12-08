@@ -1474,7 +1474,7 @@ function pipelineView(steps, pid) {
               "skipped")),
         s.note ? h("div", { class: "pnote" }, s.note) : null),
       pid ? h("div", { class: "pacts btnrow" },
-        h("button", { onclick: runStep(s) }, "run"),
+        h("button", { onclick: runStep(s) }, "run check"),
         h("button", { class: "ghost", onclick: toggleStep(s, enabled) },
           enabled ? "disable" : "enable")) : null);
   }));
