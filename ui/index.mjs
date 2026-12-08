@@ -250,6 +250,12 @@ function style() {
     }
     .siwb .cards { display: flex; gap: 12px; flex-wrap: wrap; }
     .siwb .cards .card { flex: 1 1 320px; }
+    .siwb .hrow {
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+      padding: 7px 0; border-bottom: 1px solid rgba(148,163,184,.14);
+      font-size: 13px;
+    }
+    .siwb .hrow:last-child { border-bottom: none; }
     .siwb .card h3 {
       margin: 0 0 10px; font-size: 11px; font-weight: 700;
       letter-spacing: .14em; text-transform: uppercase; color: #67e8f9;
@@ -1029,20 +1035,62 @@ function projectFormView() {
 }
 
 function newProjectForm() {
+  // optional per-project provisioning (canonical-model §3): the picker is
+  // the only place an approach gets chosen at create time; null = none.
+  const approachSel = h("select", { name: "approach", "aria-label": "provisioning approach" },
+    h("option", { value: "" }, "none — unprovisioned (default)"),
+    h("option", { value: "config-emit" },
+      "config-emit — emit the harness config into the project"),
+    h("option", { value: "aidlc" },
+      "aidlc — deploy the AIDLC scaffold from a source"),
+    h("option", { value: "gas-town" },
+      "gas-town — gt/br rig setup (only while NOT radar-connected)"));
+  const srcKind = h("select", { name: "src_kind", "aria-label": "aidlc source kind" },
+    h("option", { value: "path" }, "local path"),
+    h("option", { value: "git" }, "git repo"));
+  const srcPath = h("input", { type: "text", name: "src_path",
+    placeholder: "folder holding the scaffold, e.g. D:\\dev\\si-aidlc-test" });
+  const srcUrl = h("input", { type: "text", name: "src_url",
+    placeholder: "https://github.com/<owner>/<scaffold>.git" });
+  const aidlcSrc = h("div", { class: "f", style: "display: none" },
+    "AIDLC source ", srcKind, " ", srcPath, " ", srcUrl,
+    h("span", { class: "hint" },
+      "deployed into the project folder; files that already exist but "
+      + "weren't deployed by the workbench are never clobbered"));
+  const syncSrc = () => {
+    const aidlc = approachSel.value === "aidlc";
+    aidlcSrc.style.display = aidlc ? "" : "none";
+    if (aidlc) {
+      srcPath.style.display = srcKind.value === "path" ? "" : "none";
+      srcUrl.style.display = srcKind.value === "git" ? "" : "none";
+    }
+  };
+  approachSel.addEventListener("change", syncSrc);
+  srcKind.addEventListener("change", syncSrc);
+
   const form = h("form", {
     class: "card formcard",
     onsubmit: async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const body = {
+        name: fd.get("name"), path: fd.get("path"),
+        owner: fd.get("owner"), repo: fd.get("repo"),
+        crew: fd.get("crew"), radar: fd.get("radar") === "on",
+      };
+      const approach = fd.get("approach");
+      if (approach === "config-emit" || approach === "gas-town") {
+        body.provisioning = { approach };
+      } else if (approach === "aidlc") {
+        body.provisioning = {
+          approach: "aidlc",
+          source: srcKind.value === "git"
+            ? { kind: "git", url: (fd.get("src_url") || "").trim() }
+            : { kind: "path", path: (fd.get("src_path") || "").trim() },
+        };
+      }
       try {
-        const p = await api("/projects", {
-          method: "POST",
-          body: {
-            name: fd.get("name"), path: fd.get("path"),
-            owner: fd.get("owner"), repo: fd.get("repo"),
-            crew: fd.get("crew"), radar: fd.get("radar") === "on",
-          },
-        });
+        const p = await api("/projects", { method: "POST", body });
         openProject(p.id);
       } catch (err) { banner(err.message); }
     },
@@ -1056,6 +1104,8 @@ function newProjectForm() {
     h("label", { class: "f" },
       h("input", { type: "checkbox", name: "radar", checked: "" }),
       " Issue Radar (on by default)"),
+    h("label", { class: "f" }, "Provisioning ", approachSel),
+    aidlcSrc,
     h("button", {}, "Create"));
 
   // prefill the owner field with the settings default owner (editable —
@@ -1104,7 +1154,7 @@ function openProject(id) {
 }
 
 function projectView() {
-  const subs = ["overview", "setup", "generate", "workflow"];
+  const subs = ["overview", "setup", "config", "generate", "workflow"];
   return h("div", {},
     h("div", { class: "subbar" },
       h("button", {
@@ -1121,8 +1171,9 @@ function projectView() {
       h("span", { class: "pid" }, state.project)),
     state.subtab === "overview" ? overview()
       : state.subtab === "setup" ? setup()
-        : state.subtab === "generate" ? generateView()
-          : workflowView());
+        : state.subtab === "config" ? projectConfig()
+          : state.subtab === "generate" ? generateView()
+            : workflowView());
 }
 
 /**
@@ -1301,25 +1352,42 @@ function setup() {
   return box;
 }
 
-// --- generation (WS2) --------------------------------------------------------
-const HARNESS_LIST = ["universal", "kiro", "claude-code", "opencode", "codex", "roo"];
+// --- generation ---------------------------------------------------------------
+// Harness ids come from the registry (GET /harnesses: built-ins + custom
+// harnesses) — the UI never hardcodes them. The cache is refreshed whenever
+// the Settings harness manager changes something.
+let harnessCache = null;
 
-function generateView() {
-  const box = h("div", { class: "card" }, loading("project"));
-  const chosen = new Set(["universal"]);
-  const chipsRow = h("div", { class: "btnrow", role: "group",
-                              "aria-label": "target harnesses" });
-  const redrawChips = () => chipsRow.replaceChildren(...HARNESS_LIST.map((hname) => {
-    const on = chosen.has(hname);
+async function harnessList(force) {
+  if (force || !harnessCache) harnessCache = await api("/harnesses");
+  return harnessCache;
+}
+
+/** Harness picker: one toggle chip per registry entry. `chosen` is the
+ *  live Set of selected ids; the chips redraw on every toggle. */
+function harnessChips(specs, chosen) {
+  const row = h("div", { class: "btnrow", role: "group",
+                         "aria-label": "target harnesses" });
+  const redraw = () => row.replaceChildren(...specs.map((spec) => {
+    const on = chosen.has(spec.id);
     return h("button", {
       class: "tab" + (on ? " on" : ""),
       type: "button",
       "aria-pressed": String(on),
-      onclick: () => { on ? chosen.delete(hname) : chosen.add(hname); redrawChips(); },
-    }, hname);
+      title: spec.id + (spec.kind === "custom" ? " — custom harness" : ""),
+      onclick: () => {
+        on ? chosen.delete(spec.id) : chosen.add(spec.id);
+        redraw();
+      },
+    }, spec.name || spec.id);
   }));
-  redrawChips();
+  redraw();
+  return row;
+}
 
+function generateView() {
+  const box = h("div", { class: "card" }, loading("project + registry"));
+  const chosen = new Set();
   const preview = h("div", {});
   const confirmSlot = h("span", { class: "btnrow" });
   const runBtn = h("button", { style: "margin-top: 8px", disabled: "disabled" },
@@ -1378,18 +1446,216 @@ function generateView() {
       }));
   };
 
-  api(`/projects/${state.project}`)
-    .then((p) => box.replaceChildren(
-      h("h3", {}, "Generate harness files"),
-      h("p", { class: "muted" },
-        "Compose the project's library loadout into harness-specific files. " +
-        "Preview shows exactly what lands where; writing commits to git."),
-      chipsRow,
-      h("div", { class: "btnrow" },
-        h("button", { onclick: doPreview }, "preview")),
-      preview))
+  Promise.all([api(`/projects/${state.project}`), harnessList()])
+    .then(([p, specs]) => {
+      // the project is the first-class citizen: its own harness selection
+      // is the default target set. Toggling here is a per-run override —
+      // persist changes permanently in the Config sub-tab.
+      chosen.clear();
+      for (const hid of (p.harnesses || ["universal"])) chosen.add(hid);
+      box.replaceChildren(
+        h("h3", {}, "Generate harness files"),
+        h("p", { class: "muted" },
+          "Compose the project's library loadout into harness-specific "
+          + "files. The chips default to the project's own harness "
+          + "selection; preview shows exactly what lands where, and "
+          + "writing commits to git."),
+        harnessChips(specs, chosen),
+        h("div", { class: "btnrow" },
+          h("button", { onclick: doPreview }, "preview")),
+        preview);
+    })
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
+}
+
+// --- project config (WS-D): loadout, harness selection, provisioning --------
+// The project is the first-class citizen: it picks its loadout, its target
+// harnesses, and (optionally) how it gets provisioned. Everything here is
+// live-verified — the provisioning status is re-checked on every view, so
+// a stale "done" can't stick.
+function projectConfig() {
+  const box = h("div", {}, loading("project config"));
+  Promise.all([
+    api(`/projects/${state.project}`),
+    api("/loadouts"),
+    harnessList(),
+  ])
+    .then(([proj, loadouts, specs]) => box.replaceChildren(
+      h("div", { class: "cards" },
+        configCard(proj, loadouts, specs),
+        provisionCard(proj))))
+    .catch((e) => box.replaceChildren(errBox(e.message)));
+  return box;
+}
+
+function configCard(proj, loadouts, specs) {
+  const curRef = (proj.loadout || {}).ref || "core";
+  const loSel = h("select", { "aria-label": "loadout" });
+  const ids = loadouts.map((lo) => lo.id);
+  if (!ids.includes(curRef)) ids.unshift(curRef); // defensive: keep current visible
+  loSel.replaceChildren(...ids.map((id) => {
+    const lo = loadouts.find((l) => l.id === id);
+    return h("option", { value: id }, (lo && lo.name) || id);
+  }));
+  loSel.value = curRef;
+  const saveLo = h("button", {}, "Save loadout");
+  saveLo.onclick = async () => {
+    try {
+      await api(`/loadouts/${encodeURIComponent(loSel.value)}/assign`, {
+        method: "POST", body: { project: proj.id },
+      });
+      banner("loadout assigned: " + loSel.value, "ok");
+      render();
+    } catch (e) { banner(e.message); }
+  };
+
+  // harness selection — persisted on the project record (the generate tab
+  // defaults to it; an explicit pick there is only a per-run override)
+  const chosen = new Set(proj.harnesses || ["universal"]);
+  const saveH = h("button", {}, "Save harnesses");
+  saveH.onclick = async () => {
+    try {
+      await api(`/projects/${proj.id}/update`, {
+        method: "POST", body: { harnesses: [...chosen] },
+      });
+      banner(chosen.size
+        ? "harnesses saved: " + [...chosen].join(", ")
+        : "harnesses saved (empty falls back to universal)", "ok");
+      render();
+    } catch (e) { banner(e.message); }
+  };
+
+  return h("div", { class: "card" },
+    h("h3", {}, "Project configuration"),
+    h("p", { class: "muted" },
+      "Global library items resolve through the project's loadout; the "
+      + "harness chips choose where generation lands (item.harnesses "
+      + "targeting still applies per item)."),
+    h("label", { class: "f" }, "Loadout ", loSel, " ", saveLo),
+    h("h4", {}, "Target harnesses"),
+    harnessChips(specs, chosen),
+    h("div", { class: "btnrow" }, saveH,
+      h("span", { class: "muted" },
+        chosen.size ? "" : "empty selection falls back to universal")));
+}
+
+function provisionCard(proj) {
+  const prov = proj.provisioning || {};
+  const approachSel = h("select", { "aria-label": "provisioning approach" },
+    h("option", { value: "" }, "none — unprovisioned"),
+    h("option", { value: "config-emit" },
+      "config-emit — emit the harness config into the project"),
+    h("option", { value: "aidlc" },
+      "aidlc — deploy the AIDLC scaffold from a source"),
+    h("option", { value: "gas-town" },
+      "gas-town — gt/br rig setup (only while NOT radar-connected)"));
+  approachSel.value = prov.approach || "";
+  const src = prov.source || {};
+  const srcKind = h("select", { "aria-label": "aidlc source kind" },
+    h("option", { value: "path" }, "local path"),
+    h("option", { value: "git" }, "git repo"));
+  srcKind.value = src.kind || "path";
+  const srcPath = h("input", { type: "text", value: src.path || "",
+    placeholder: "folder holding the scaffold" });
+  const srcUrl = h("input", { type: "text", value: src.url || "",
+    placeholder: "https://github.com/<owner>/<scaffold>.git" });
+  const aidlcFields = h("div", { class: "f", style: "display: none" },
+    "source ", srcKind, " ", srcPath, " ", srcUrl);
+  const syncFields = () => {
+    const aidlc = approachSel.value === "aidlc";
+    aidlcFields.style.display = aidlc ? "" : "none";
+    if (aidlc) {
+      srcPath.style.display = srcKind.value === "path" ? "" : "none";
+      srcUrl.style.display = srcKind.value === "git" ? "" : "none";
+    }
+  };
+  approachSel.addEventListener("change", syncFields);
+  srcKind.addEventListener("change", syncFields);
+  syncFields();
+
+  const statusBox = h("div", {});
+  const refreshStatus = () => {
+    statusBox.replaceChildren(loading("provision status"));
+    api(`/projects/${proj.id}/provision`)
+      .then((d) => statusBox.replaceChildren(provisionStatus(d)))
+      .catch((e) => statusBox.replaceChildren(errBox(e.message)));
+  };
+  refreshStatus();
+
+  const saveBtn = h("button", {}, "Save provisioning");
+  saveBtn.onclick = async () => {
+    const approach = approachSel.value;
+    let block = null;
+    if (approach === "config-emit" || approach === "gas-town") {
+      block = { approach };
+    } else if (approach === "aidlc") {
+      block = {
+        approach: "aidlc",
+        source: srcKind.value === "git"
+          ? { kind: "git", url: srcUrl.value.trim() }
+          : { kind: "path", path: srcPath.value.trim() },
+      };
+    }
+    try {
+      await api(`/projects/${proj.id}/update`, {
+        method: "POST", body: { provisioning: block },
+      });
+      banner(block ? "provisioning set: " + block.approach
+        : "provisioning removed (unprovisioned)", "ok");
+      refreshStatus();
+    } catch (e) { banner(e.message); }
+  };
+
+  const runBtn = h("button", { class: "ghost" }, "Run provisioning step");
+  runBtn.onclick = async () => {
+    runBtn.disabled = true;
+    try {
+      const out = await api(`/projects/${proj.id}/setup/run`,
+        { method: "POST", body: { step: "provisioning" } });
+      const r = (out || [])[0] || {};
+      banner("provisioning: " + (r.status || "?")
+        + (r.note ? " — " + r.note : ""),
+        r.status === "done" ? "ok" : r.status === "failed" ? "error" : "warn");
+    } catch (e) { banner(e.message); }
+    finally { runBtn.disabled = false; refreshStatus(); }
+  };
+
+  return h("div", { class: "card" },
+    h("h3", {}, "Provisioning"),
+    h("p", { class: "muted" },
+      "Optional per-project configuration — none means unprovisioned. "
+      + "config-emit writes the loadout/harness config into the project "
+      + "folder; aidlc deploys a scaffold from a per-project source; "
+      + "gas-town is only offered while the project is NOT connected in "
+      + "Issue Radar (the live check decides — a radar-connected project "
+      + "refuses the run)."),
+    h("label", { class: "f" }, "Approach ", approachSel),
+    aidlcFields,
+    h("div", { class: "btnrow" }, saveBtn, runBtn),
+    h("h4", {}, "Live status"),
+    statusBox);
+}
+
+function provisionStatus(d) {
+  const cls = { done: "green", failed: "red", "needs-run": "amber" }[d.status]
+    || "dim";
+  const meta = d.meta || {};
+  const bits = [];
+  if (meta.emitted_at) bits.push("emitted " + shortTs(meta.emitted_at));
+  if (meta.deployed_at) bits.push("deployed " + shortTs(meta.deployed_at));
+  if (d.meta_files != null) {
+    bits.push(d.meta_files + " workbench-owned file"
+      + (d.meta_files === 1 ? "" : "s"));
+  }
+  if (meta.source && (meta.source.url || meta.source.path)) {
+    bits.push("source: " + (meta.source.url || meta.source.path));
+  }
+  return h("div", {},
+    h("span", { class: "chip " + cls }, d.status),
+    d.approach ? h("span", { class: "pidmono" }, " " + d.approach) : null,
+    h("p", { class: "muted" }, d.note || ""),
+    bits.length ? h("p", { class: "muted" }, bits.join(" · ")) : null);
 }
 
 // --- workflow (WS4) -----------------------------------------------------------
@@ -1814,6 +2080,129 @@ function wireForemanGrip(grip) {
   });
 }
 
+// --- harness manager (Settings): built-ins are read-only, custom is CRUD ----
+// Custom harnesses are workbench configuration (not library): the universal
+// plan shape at the harness's own file names — form entry, zero code.
+// Changes apply immediately through /harnesses; the registry cache is
+// refreshed so Generate/Config see the new list.
+function harnessManager() {
+  const listBox = h("div", {});
+  const reload = async (force) => {
+    listBox.replaceChildren(loading("harness registry"));
+    try {
+      const specs = await harnessList(force);
+      listBox.replaceChildren(...specs.map((spec) => harnessRow(spec, reload)));
+    } catch (e) { listBox.replaceChildren(errBox(e.message)); }
+  };
+  reload(false);
+
+  const nameIn = h("input", { type: "text", placeholder: "My Tool" });
+  const idIn = h("input", { type: "text",
+    placeholder: "id (optional — derived from name)" });
+  const rulesIn = h("input", { type: "text",
+    placeholder: "rules file (default <ID>.MD)" });
+  const skillsIn = h("input", { type: "text",
+    placeholder: "skills dir (default .agents/skills)" });
+  const mcpIn = h("input", { type: "text", placeholder: "mcp file (default mcp.json)" });
+  const addBtn = h("button", {}, "Add custom harness");
+  addBtn.onclick = async () => {
+    addBtn.disabled = true;
+    try {
+      const rec = await api("/harnesses", {
+        method: "POST",
+        body: {
+          name: nameIn.value.trim(), id: idIn.value.trim(),
+          rules_file: rulesIn.value.trim(), skills_dir: skillsIn.value.trim(),
+          mcp_file: mcpIn.value.trim(),
+        },
+      });
+      banner("harness added: " + rec.id, "ok");
+      for (const el of [nameIn, idIn, rulesIn, skillsIn, mcpIn]) el.value = "";
+      await reload(true);
+    } catch (e) { banner(e.message); }
+    finally { addBtn.disabled = false; }
+  };
+
+  return h("div", { class: "card" },
+    h("h3", {}, "Harnesses"),
+    h("p", { class: "muted" },
+      "The harness registry: built-ins are fixed; custom harnesses use the "
+      + "universal plan shape at your own file names. Changes apply "
+      + "immediately — no Save needed."),
+    listBox,
+    h("details", {},
+      h("summary", {}, "Add custom harness"),
+      h("div", { class: "f" }, nameIn),
+      h("div", { class: "f" }, idIn),
+      h("div", { class: "f" }, rulesIn),
+      h("div", { class: "f" }, skillsIn),
+      h("div", { class: "f" }, mcpIn),
+      h("div", { class: "btnrow" }, addBtn)));
+}
+
+function harnessRow(spec, reload) {
+  const row = h("div", { class: "hrow" });
+  if (spec.kind === "builtin") {
+    row.append(
+      h("strong", {}, spec.name || spec.id), " ",
+      h("span", { class: "pidmono" }, spec.id), " ",
+      h("span", { class: "chip dim" }, "built-in"));
+    return row;
+  }
+  const cfg = spec.config || {};
+  const drawView = () => row.replaceChildren(
+    h("strong", {}, spec.name || spec.id), " ",
+    h("span", { class: "pidmono" }, spec.id), " ",
+    h("span", { class: "chip amber" }, "custom"), " ",
+    h("button", { class: "ghost", onclick: drawEdit }, "edit"),
+    h("button", { class: "ghost", onclick: drawDelete }, "delete"));
+  const drawEdit = () => {
+    const nameIn = h("input", { type: "text", value: spec.name || "" });
+    const rulesIn = h("input", { type: "text", value: cfg.rules_file || "",
+      placeholder: "rules file" });
+    const skillsIn = h("input", { type: "text", value: cfg.skills_dir || "",
+      placeholder: "skills dir" });
+    const mcpIn = h("input", { type: "text", value: cfg.mcp_file || "",
+      placeholder: "mcp file" });
+    const saveBtn = h("button", {}, "save");
+    saveBtn.onclick = async () => {
+      saveBtn.disabled = true;
+      try {
+        await api("/harnesses/" + encodeURIComponent(spec.id), {
+          method: "POST",
+          body: {
+            name: nameIn.value.trim(), rules_file: rulesIn.value.trim(),
+            skills_dir: skillsIn.value.trim(), mcp_file: mcpIn.value.trim(),
+          },
+        });
+        banner("harness updated: " + spec.id, "ok");
+        await reload(true);
+      } catch (e) { banner(e.message); }
+      finally { saveBtn.disabled = false; }
+    };
+    row.replaceChildren(
+      h("div", { class: "f", style: "width: 100%" }, "name ", nameIn),
+      h("div", { class: "f", style: "width: 100%" }, "rules file ", rulesIn),
+      h("div", { class: "f", style: "width: 100%" }, "skills dir ", skillsIn),
+      h("div", { class: "f", style: "width: 100%" }, "mcp file ", mcpIn),
+      h("div", { class: "btnrow" }, saveBtn,
+        h("button", { class: "ghost", onclick: drawView }, "cancel")));
+  };
+  const drawDelete = () => row.replaceChildren(confirmRow(
+    "Delete custom harness '" + spec.id + "'? Projects targeting it will "
+    + "fail to generate until it's re-added.",
+    "yes, delete", async () => {
+      try {
+        await api("/harnesses/" + encodeURIComponent(spec.id),
+          { method: "DELETE" });
+        banner("harness deleted: " + spec.id, "ok");
+        await reload(true);
+      } catch (e) { banner(e.message); }
+    }));
+  drawView();
+  return row;
+}
+
 function settingsTab() {
   const srcNote = h("span", { class: "muted" }, "saving from the form");
   const syncNote = () => srcNote.textContent = rawDirty
@@ -2182,7 +2571,8 @@ function settingsTab() {
     h("summary", {}, "Advanced — raw JSON"),
     raw);
 
-  const box = h("div", { class: "cards" }, gh, h("div", { class: "card" }, wf, gw, adv));
+  const box = h("div", { class: "cards" }, gh,
+    h("div", { class: "card" }, wf, gw, adv), harnessManager());
 
   // keep the reminder in step with the port field and with loaded settings
   in0["oauth.port"].addEventListener("input", refreshGhNote);
