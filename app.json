@@ -2,11 +2,11 @@
   "name": "si-crewapp-workbench",
   "version": "0.1.0",
   "displayName": "SI Workbench",
-  "description": "Project-oriented factory workbench for Kiro Crew: project registry, Issue-to-Bead ledger with a 3-leg completion gate (PR merged + CI green + human approval), reusable library with per-harness config emitters, MCP Foreman surface, and a durable workflow engine. Stdlib-only Python backend.",
+  "description": "Project-oriented factory workbench for Kiro Crew: project registry and setup (git baseline, Issue Radar connection verify, harness provisioning), reusable library with per-harness config emitters, MCP Foreman surface, and a durable workflow engine. Issue execution lives in Kiro Crew with Issue Radar watching the repos. Stdlib-only Python backend.",
   "author": "Silent Imperium",
   "iconPath": "assets/icon.png",
   "minKiroCrewVersion": "0.7.2",
-  "tags": ["factory", "workbench", "ledger", "beads", "library", "workflow", "mcp"],
+  "tags": ["factory", "workbench", "projects", "library", "workflow", "mcp"],
   "platform": {
     "os": ["windows", "linux"]
   },

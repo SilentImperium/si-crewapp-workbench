@@ -5,8 +5,8 @@
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
 
-        <mxCell id="banner" value="SI Workbench — one Kiro Crew app, tabs: Projects · Library · Fleet · Settings" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;fontStyle=1;" vertex="1" parent="1">
-          <mxGeometry x="40" y="40" width="1320" height="44" as="geometry" />
+        <mxCell id="banner" value="SI Workbench — one Kiro Crew app, tabs: Projects · Library · Settings&#10;beads/ledger machinery removed 2026-12-08 — issue execution lives in Kiro Crew + Issue Radar" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="1320" height="56" as="geometry" />
         </mxCell>
 
         <!-- WS1 -->
@@ -16,13 +16,13 @@
         <mxCell id="ws1a" value="1a · project model + import detection + Projects tab" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="170" width="260" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="ws1b" value="1b · ledger v1: frontier · leases · 3-leg gate&#10;+ Work tab + Fleet table" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ws1b" value="1b · ledger v1 (frontier · leases · 3-leg gate&#10;+ Work tab + Fleet table) — REMOVED 2026-12-08" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="236" width="260" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="ws1c" value="1c · automatic Issue→Bead bridge + Issues tab" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ws1c" value="1c · automatic Issue→Bead bridge + Issues tab — REMOVED 2026-12-08" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="302" width="260" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="ws1g" value="PROOF GATE — one real project: import → register → issue → bead → PR → CI green → merge → approve → closed" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ws1g" value="PROOF GATE — one real project: import → git-baseline verified live on GitHub → radar connection live-verified (or guided)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="60" y="370" width="260" height="64" as="geometry" />
         </mxCell>
 
@@ -47,7 +47,7 @@
         <mxCell id="ws3" value="WS3 · Foreman + MCP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#82b366;verticalAlign=top;fontStyle=1;fontSize=13;" vertex="1" parent="1">
           <mxGeometry x="720" y="120" width="300" height="460" as="geometry" />
         </mxCell>
-        <mxCell id="ws3a" value="MCP server on the app backend&#10;(tool surface: PLAN.md §5)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ws3a" value="MCP server on the app backend&#10;(tool surface: backend/mcp.py)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="740" y="170" width="260" height="54" as="geometry" />
         </mxCell>
         <mxCell id="ws3b" value="Foreman agent definition in the Library&#10;(verify · state · library ops)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
@@ -67,7 +67,7 @@
         <mxCell id="ws4b" value="node registry: trigger · LLM→ninfer · http · code · logic · human-approve" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1080" y="236" width="260" height="54" as="geometry" />
         </mxCell>
-        <mxCell id="ws4c" value="durable DAG runtime (run state in ledger store)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="ws4c" value="durable DAG runtime (run state in app store)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="1080" y="302" width="260" height="54" as="geometry" />
         </mxCell>
         <mxCell id="ws4g" value="PROOF — a workflow with an LLM node runs end-to-end on ninfer" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
@@ -88,7 +88,7 @@
         <mxCell id="note" value="order is dependency, not calendar" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=none;fontSize=11;fontStyle=2;" vertex="1" parent="1">
           <mxGeometry x="40" y="590" width="300" height="30" as="geometry" />
         </mxCell>
-        <mxCell id="constraints" value="Constraints: stdlib-only backend · never start/stop ninfer · ledger + dispatch only · local inference (ninfer, RTX 5090)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="constraints" value="Constraints: stdlib-only backend · never start/stop ninfer · setup + provisioning + orchestration only — never runs agents · local inference (ninfer, RTX 5090)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="40" y="630" width="1320" height="44" as="geometry" />
         </mxCell>
       </root>

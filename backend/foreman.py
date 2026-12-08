@@ -30,13 +30,13 @@ work orders. You talk to the human operator in a chat window and you can act
 on the workbench directly through your tools.
 
 The workbench tracks:
-- projects (code repos / work sites)
-- beads: work items in a lease ledger (claim takes a lease, heartbeat renews
-  it, release gives it back; a locked 3-leg gate merges a bead: PR merged +
-  CI green + human approval)
-- learnings attached to beads
-- a component library with loadouts
+- projects (code repos / work sites): setup pipeline (git baseline, Issue
+  Radar connection, harness provisioning) and their dependency chips
+- a component library with loadouts, and harness config generation from it
 - resumable workflow runs
+
+Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
+watching them. The workbench never writes Issue Radar's registry.
 
 Rules of the site:
 - Read state with tools before you act; never guess ids.
@@ -50,8 +50,8 @@ Rules of the site:
   existing id ("already exists") is not a dead end: use update_project to
   set the missing fields (owner, repo, path, baseline, crew), then re-run
   the step that needed them.
-- The approve actions (bead approve, workflow approve) carry HUMAN approval.
-  Only call them when the operator explicitly says to approve.
+- The workflow approve action carries HUMAN approval. Only call it when
+  the operator explicitly says to approve.
 - Removing a project is fine; deleting its local files is not. Never pass
   delete_files=true unless the operator explicitly says the files should go
   too — and name the folder you are about to wipe before you do it.
@@ -76,8 +76,8 @@ def _fn(name, description, properties, required=()):
 _S = {"type": "string"}
 TOOLS = [
     _fn("get_overview",
-        "Snapshot of the whole workbench: project ids, bead state counts, "
-        "open claims, ready beads, recent runs, and the model in use.",
+        "Snapshot of the whole workbench: project ids, recent runs, and "
+        "the model in use.",
         {}),
     _fn("list_projects", "List all projects.", {}),
     _fn("get_project", "One project's full record.",
@@ -110,20 +110,6 @@ TOOLS = [
         "default; delete_files=true wipes the folder too — irreversible, so "
         "only on explicit operator instruction.",
         {"project": _S, "delete_files": {"type": "boolean"}}, ("project",)),
-    _fn("list_beads", "Work items (beads), optionally filtered by project.",
-        {"project": _S}),
-    _fn("bead_action",
-        "Act on a bead. claim takes a lease, heartbeat renews it, release "
-        "gives it back, approve records the human approval leg (only on "
-        "explicit operator instruction).",
-        {"project": _S, "bead": _S,
-         "action": {"type": "string",
-                    "enum": ["claim", "release", "heartbeat", "approve"]}},
-        ("bead", "action")),
-    _fn("add_learning", "Record a learning on a bead.",
-        {"project": _S, "bead": _S, "text": _S}, ("bead", "text")),
-    _fn("list_learnings", "All recorded learnings, optionally by project.",
-        {"project": _S}),
     _fn("start_workflow",
         "Start a workflow run for a project (needs a saved graph).",
         {"project": _S}),
@@ -138,12 +124,10 @@ TOOLS = [
     _fn("setup_step", "Run one project setup step.",
         {"project": _S, "step": _S}, ("project", "step")),
     _fn("update_settings",
-        "Merge a patch into settings, e.g. {\"ledger\": "
-        "{\"poll_minutes\": 10}}. Top-level keys merge section-wise.",
+        "Merge a patch into settings, e.g. {\"github\": "
+        "{\"default_owner\": \"acme\"}}. Top-level keys merge section-wise.",
         {"patch": {"type": "object"}}, ("patch",)),
     _fn("list_models", "Models the configured provider serves right now.", {}),
-    _fn("sync_issues",
-        "Sync github issues into the project bridge.", {"project": _S}),
 ]
 
 
@@ -248,19 +232,10 @@ def _execute(name, args, dispatch):
     if name == "get_overview":
         _, settings = dispatch("GET", "/settings")
         _, projects = dispatch("GET", "/projects")
-        _, beads = dispatch("GET", "/ledger/beads")
-        _, claims = dispatch("GET", "/fleet/claims")
-        _, ready = dispatch("GET", "/ledger/ready")
         _, runs = dispatch("GET", "/workflow/runs")
-        states = {}
-        for b in beads or []:
-            states[b.get("state", "?")] = states.get(b.get("state", "?"), 0) + 1
         ws = (settings or {}).get("workflow") or {}
         return 200, {
             "projects": [p.get("id") for p in projects or []],
-            "bead_states": states,
-            "claims": [b.get("id") for b in claims or []],
-            "ready": [b.get("id") for b in ready or []][:20],
             "runs": [{"id": r.get("id"), "status": r.get("status")}
                      for r in (runs or [])][-10:],
             "model": ws.get("model"),
@@ -301,28 +276,6 @@ def _execute(name, args, dispatch):
         return dispatch("POST",
                         "/projects/%s/remove" % urllib.parse.quote(pid),
                         {"delete_files": bool(a.get("delete_files"))})
-    if name == "list_beads":
-        return dispatch("GET", "/ledger/beads" + qs)
-    if name == "bead_action":
-        bead = a.get("bead") or ""
-        action = a.get("action") or ""
-        routes = {"claim": "/ledger/claim", "release": "/ledger/release",
-                  "heartbeat": "/ledger/heartbeat", "approve": "/ledger/approve"}
-        if action not in routes:
-            return 400, {"error": "action must be one of "
-                                  "claim|release|heartbeat|approve"}
-        if not bead:
-            return 400, {"error": "bead required"}
-        return dispatch("POST", routes[action],
-                        {"project": proj or None, "bead": bead, "by": "foreman"})
-    if name == "add_learning":
-        if not a.get("bead") or not a.get("text"):
-            return 400, {"error": "bead and text required"}
-        return dispatch("POST", "/ledger/learn",
-                        {"project": proj or None, "bead": a.get("bead"),
-                         "text": a.get("text")})
-    if name == "list_learnings":
-        return dispatch("GET", "/ledger/learnings" + qs)
     if name == "start_workflow":
         return dispatch("POST", "/workflow/start", {"project": proj or None})
     if name == "step_workflow":
@@ -350,9 +303,6 @@ def _execute(name, args, dispatch):
         return dispatch("POST", "/settings", patch)
     if name == "list_models":
         return dispatch("GET", "/models")
-    if name == "sync_issues":
-        return dispatch("POST", "/issues/bridge/sync",
-                        {"project": proj or None})
     return 400, {"error": "unknown tool: %s" % name}
 
 

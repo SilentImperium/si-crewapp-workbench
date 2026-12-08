@@ -1,25 +1,32 @@
-# SI Workbench — Canonical JSON Model (v1)
+# SI Workbench — Canonical JSON Model
 
-Locked as the "NOW" item of PLAN §10. Stdlib-only: everything here is plain
-JSON, no exotic types. This is the shape of what lives in the single store
-(`data/store.json`), behind the swappable store interface (PLAN §4).
+Stdlib-only: everything here is plain JSON, no exotic types. This is the
+shape of what lives in the single store (`data/store.json`), behind the
+swappable store interface. Updated after the beads removal: issue execution
+lives in Kiro Crew (Issue Radar), not in the workbench.
 
 ## 1. Store document
 
 ```jsonc
 {
   "version": 1,
-  "settings":  { /* §7 */ },
+  "settings":  { /* §6 */ },
   "projects":  { "<pid>": { /* §3 */ } },
-  "beads":     { "<pid>": [ /* bead ids — factory ledger, filled by WS1 1b */ ] },
+  "workflow_runs": { "<run id>": { /* durable DAG runs, backend/workflow.py */ } },
   "library":   { "items": {}, "loadouts": {}, "snapshots": [] },  // §2
+  "chat":      { "messages": [] },   // foreman conversation (OpenAI message shape)
   "oauth":     { /* transient PKCE pending state, cleared on completion */ }
 }
 ```
 
 Atomic writes only: the store is read-modify-written under one lock, written
-to a temp file and `os.replace`d (PLAN §4 "the interface, not the backend, is
-the design").
+to a temp file and `os.replace`d. The lock is **not reentrant** — code
+running inside a `store.save()` mutate must never re-load the store (this is
+why `backend/github.py` takes the document, not the store, and why the
+radar live-check reads Issue Radar's file from disk directly).
+
+Old stores may carry orphaned `beads` / `settings.ledger` / `settings.bridge`
+/ `settings.gateway` keys; a one-time migration on startup drops them.
 
 ## 2. Library (six canonical types)
 
@@ -96,11 +103,12 @@ A project references a loadout by `{ "ref": "<loadout id>", "profile": "default"
 {
   "id": "my-repo",
   "name": "My Repo",
-  "type": "code-repo",            // plugin types: "workflow" … (PLAN §2)
+  "type": "code-repo",            // plugin kinds: "code-repo" | "workflow" …
   "path": "D:\\work\\my-repo",    // local folder (a git clone)
   "repo":   { "owner": "acme", "repo": "my-repo", "baseline": "main" },
-  "radar":  { "crew": "crew-a", "registered": true },
-  "ledger": { "attached": true },
+  "radar":  { "crew": "crew-a", "registered": false },  // pointers only;
+                                                         // connection is verified
+                                                         // live against Issue Radar
   "loadout": { "ref": "loadout.core", "profile": "default" },
   "steps":  [
     { "id": "git-baseline",  "name": "…", "enabled": true,
@@ -111,73 +119,49 @@ A project references a loadout by `{ "ref": "<loadout id>", "profile": "default"
 ```
 
 - `steps.status` ∈ `needs-run | done | failed | disabled`.
-- v1 `code-repo` pipeline (locked): `git-baseline` → `radar-onboard` →
-  `ledger-init` → `provisioning` (config-emit; executes in WS2, so its
-  v1 status stays `needs-run` with a note).
-- **Markers on disk:** `radar-onboard` writes `.si-workbench.json` into the
-  project folder (`{ radar, crew, ts }`). Import detection reads it back.
-  Harness presence is detected by file markers: `.kiro/`, `.claude/`,
+- `code-repo` pipeline: `git-baseline` → `radar-onboard` → `provisioning`
+  (config-emit; executes in WS2, so its v1 status stays `needs-run` with a
+  note).
+- **Live verification, not stored flags:** `git-baseline` is re-checked
+  against GitHub on every view, and `radar-onboard` is re-checked against
+  Issue Radar's registry file on every view (see contracts.md §2). A
+  stored "done" can never go stale green.
+- **Legacy marker:** `.si-workbench.json` in the project folder was written
+  by the old radar-onboard step; nothing writes it anymore. Import
+  detection still reports its presence for old projects, nothing acts on it.
+- Harness presence is detected by file markers: `.kiro/`, `.claude/`,
   `CLAUDE.md`, `.opencode/`, `opencode.json`, `.codex/`, `.roo/`,
   `AGENTS.md`.
 
-## 4. Bead (factory ledger — populated by WS1 1b)
-
-```jsonc
-{
-  "id": "bead_<hash>",
-  "project": "my-repo",
-  "issue": { "owner": "acme", "repo": "my-repo", "number": 42 },
-  "title": "…",
-  "state": "ready" | "claimed" | "review" | "closed",
-  "deps": ["bead_<hash>"],
-  "claim": { "by": "crew-a", "ts": "…", "lease_expires": "…",
-             "last_heartbeat": "…" } | null,
-  "gate": {
-    "pr":       { "number": 7, "merged": false },
-    "ci":       { "status": "green" | "red" | "none" | "unverifiable",
-                  "detail": "…" },
-    "approval": { "by": "human", "ts": "…" } | null
-  },
-  "blockers": [ { "leg": "ci", "reason": "token expired" } ],
-  "learnings": [ { "ts": "…", "text": "…" } ],
-  "closed_ts": null
-}
-```
-
-- Closes only when all three gate legs hold (PLAN §4, locked).
-- CI-green cases (locked): required checks → all green; some checks →
-  ≥1 success and no failures; **zero checks → pass** (Settings
-  `github.no_ci_pass`, default **ON**).
-- Bridge eligibility default (locked): open issues in the baseline repo
-  carrying the configured label (default `bead`), not already bridged.
-
-## 5. Setup pipeline status (per project)
+## 4. Setup pipeline status (per project)
 
 Derived view, not stored extra: `GET /projects/{id}/state` returns
-`{ chips: {repo, radar, ledger, harnesses: red|amber|green}, steps, frontier }`.
-`frontier` is null until the ledger lands (WS1 1b).
+`{ chips: {repo, radar, harnesses}, steps }` with each chip
+`red | amber | green`:
 
-## 6. Generation (WS2)
+- `repo`: green when the project has a GitHub owner, red otherwise.
+- `radar`: green when Issue Radar's registry has the project's owner/repo
+  (enabled), **amber otherwise — never red** (Radar-off-tolerant: the
+  workbench does not own Issue Radar, contracts.md §2).
+- `harnesses`: green when any harness marker is detected, amber otherwise.
+
+## 5. Generation (WS2)
 
 `generate.preview(loadout, harnesses) →` file plan:
 `[ { path, emitter, item_ids, content } ]`. `generate.run` writes the files
-and **git-commits them into the project repo** (PLAN §4.5, locked), preview
-first.
+and **git-commits them into the project repo**, preview first.
 
-## 7. Settings
+## 6. Settings
 
 ```jsonc
 {
   "github": {
-    "client_id": "",            // shipped default; BYO override (locked)
+    "client_id": "",                // shipped default; BYO override
     "scope": "repo",
     "token_file": "github-token",   // 0600, under the app data dir
-    "no_ci_pass": true,             // locked default (a)
-    "poll_minutes": 5
+    "default_owner": ""             // fallback owner for new projects
   },
-  "ledger": { "lease_minutes": 30, "heartbeat_minutes": 5, "stale_factor": 2 },
-  "bridge": { "label": "bead" },
-  "oauth":  { "port": 8742 },       // loopback-only PKCE callback listener
-  "gateway":{ "outbox": "outbox" }  // crew-gateway JSON stub writer (contracts.md)
+  "oauth": { "port": 8742 }         // loopback-only PKCE callback listener
+  // "workflow": { "model", "infer" } appears once set in Settings
 }
 ```

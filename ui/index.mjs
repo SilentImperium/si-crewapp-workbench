@@ -321,9 +321,9 @@ function style() {
     .siwb .chip.green { color: #4ade80; background: rgba(74,222,128,.08); border: 1px solid rgba(74,222,128,.3); text-shadow: 0 0 8px rgba(74,222,128,.4); }
     .siwb .chip.amber { color: #fbbf24; background: rgba(251,191,36,.08); border: 1px solid rgba(251,191,36,.3); text-shadow: 0 0 8px rgba(251,191,36,.4); }
     .siwb .chip.red   { color: #f87171; background: rgba(248,113,113,.08); border: 1px solid rgba(248,113,113,.3); text-shadow: 0 0 8px rgba(248,113,113,.4); }
-    .siwb .st-done, .siwb .st-closed { color: #4ade80; text-shadow: 0 0 8px rgba(74,222,128,.35); }
+    .siwb .st-done { color: #4ade80; text-shadow: 0 0 8px rgba(74,222,128,.35); }
     .siwb .st-failed { color: #f87171; }
-    .siwb .st-needs-run, .siwb .st-ready, .siwb .st-claimed, .siwb .st-review { color: #fbbf24; }
+    .siwb .st-needs-run { color: #fbbf24; }
     .siwb .st-running { color: #67e8f9; text-shadow: 0 0 8px rgba(103,232,249,.35); }
     .siwb .st-waiting, .siwb .st-waiting-approval { color: #fbbf24; }
     .siwb .st-pending, .siwb .st-disabled { color: #64748b; }
@@ -725,7 +725,7 @@ function toggleForeman() {
 }
 
 function topbar() {
-  const tabs = ["projects", "library", "fleet", "settings"];
+  const tabs = ["projects", "library", "settings"];
   return h("header", { class: "topbar" },
     h("span", { class: "logo" }, "SI Workbench"),
     h("nav", { "aria-label": "sections" }, tabs.map((t) =>
@@ -747,7 +747,6 @@ function topbar() {
 function tabView() {
   if (state.tab === "projects") return projectsTab();
   if (state.tab === "library") return libraryTab();
-  if (state.tab === "fleet") return fleetTab();
   return settingsTab();
 }
 
@@ -1003,7 +1002,7 @@ function projectsEmpty() {
     h("h3", {}, "No projects yet"),
     h("p", { class: "muted" },
       "Register a project to put it under workbench management, or import " +
-      "an existing local folder — git, radar, ledger and harness state are " +
+      "an existing local folder — git, radar and harness state are " +
       "detected automatically."),
     h("div", { class: "btnrow" },
       h("button", { type: "button",
@@ -1091,7 +1090,7 @@ function importForm() {
     h("h3", {}, "Import existing"),
     field("path", "Folder to import", true),
     h("p", { class: "muted" },
-      "Detects git/remote/radar/ledger/harness state, creates the project, " +
+      "Detects git/remote/radar/harness state, creates the project, " +
       "plans only the missing steps."),
     h("button", {}, "Detect + import"));
 }
@@ -1104,7 +1103,7 @@ function openProject(id) {
 }
 
 function projectView() {
-  const subs = ["overview", "setup", "work", "issues", "generate", "workflow"];
+  const subs = ["overview", "setup", "generate", "workflow"];
   return h("div", {},
     h("div", { class: "subbar" },
       h("button", {
@@ -1121,10 +1120,8 @@ function projectView() {
       h("span", { class: "pid" }, state.project)),
     state.subtab === "overview" ? overview()
       : state.subtab === "setup" ? setup()
-        : state.subtab === "work" ? workView()
-          : state.subtab === "issues" ? issuesView()
-            : state.subtab === "generate" ? generateView()
-              : workflowView());
+        : state.subtab === "generate" ? generateView()
+          : workflowView());
 }
 
 /**
@@ -1300,166 +1297,6 @@ function setup() {
           banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
         }))))
     .catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
-}
-
-// --- ledger board (WS1 1b) -------------------------------------------------
-/** ①②③ gate legs as colour-coded chips (never a silent pass). */
-function gateCells(b) {
-  const g = b.gate || {};
-  const pr = g.pr || {};
-  const ci = g.ci || {};
-  const ap = g.approval;
-  const chip = (cls, txt, title) =>
-    h("span", { class: "chip " + cls, title: title || "" }, txt);
-  return h("td", {},
-    h("span", { class: "btnrow", style: "margin:0" },
-      chip(pr.merged ? "green" : pr.number ? "amber" : "dim",
-        pr.merged ? "① ✓ #" + pr.number : pr.number ? "① open #" + pr.number : "① —",
-        pr.number ? "PR #" + pr.number + (pr.merged ? " merged" : " not merged")
-                  : "no PR linked"),
-      chip(ci.status === "green" ? "green" : pr.number ? "red" : "dim",
-        ci.status === "green" ? "② ✓" : pr.number ? "② ✗" : "② —",
-        ci.detail || "not polled"),
-      chip(ap ? "green" : "dim", ap ? "③ ✓ @" + ap.by : "③ —",
-        ap ? "approved by " + ap.by : "no human approval")));
-}
-
-function beadRow(b) {
-  // actions cell: buttons swap to inline forms in place (no window.prompt)
-  const act = (fn) => async () => {
-    try { await fn(); } catch (e) { banner(e.message); }
-  };
-  const actions = h("td", { class: "btnrow", style: "margin:0" });
-  if (b.state === "ready") {
-    actions.replaceChildren(h("button", {
-      onclick: () => actions.replaceChildren(inlineAsk("dev", "claim",
-        act(async (by) => {
-          await api("/ledger/claim", {
-            method: "POST", body: { project: b.project, bead: b.id, by } });
-          render();
-        }))),
-    }, "claim"));
-  } else if (b.state === "claimed" || b.state === "review") {
-    actions.replaceChildren(
-      h("button", {
-        onclick: () => actions.replaceChildren(inlineAsk("", "link",
-          act(async (n) => {
-            await api("/ledger/link-pr", {
-              method: "POST", body: { project: b.project, bead: b.id,
-                                      number: parseInt(n, 10) } });
-            render();
-          }))),
-      }, "link PR"),
-      h("button", {
-        onclick: () => actions.replaceChildren(inlineAsk("dev", "approve",
-          act(async (by) => {
-            await api("/ledger/approve", {
-              method: "POST", body: { project: b.project, bead: b.id, by } });
-            render();
-          }))),
-      }, "approve"));
-    if (b.state === "claimed") {
-      actions.append(h("button", {
-        class: "ghost",
-        onclick: () => actions.replaceChildren(confirmRow("release this claim?",
-          "release", act(async () => {
-            await api("/ledger/release", {
-              method: "POST", body: { project: b.project, bead: b.id } });
-            render();
-          }))),
-      }, "release"));
-    }
-  }
-  return h("tr", {},
-    h("td", { class: "muted" }, b.id),
-    h("td", {}, b.title),
-    h("td", { class: "st-" + b.state }, b.state),
-    h("td", { class: "muted" },
-      b.claim ? "@" + b.claim.by + " · hb " + shortTs(b.claim.last_heartbeat) : "—"),
-    gateCells(b),
-    h("td", {}, (b.blockers || []).length
-      ? h("span", { class: "btnrow", style: "margin:0" },
-        b.blockers.map((x) => h("span", { class: "chip red" }, x.leg + ": " + x.reason)))
-      : h("span", { class: "muted" }, "—")),
-    actions);
-}
-
-function workView() {
-  const box = h("div", { class: "card" }, loading("ledger"));
-  Promise.all([
-    api(`/ledger/beads?project=${state.project}`),
-    api("/issues/bridge/status"),
-  ]).then(([beads, bs]) => {
-    const byState = (s) => beads.filter((b) => b.state === s);
-    box.replaceChildren(
-      h("h3", {}, "Ledger — " + state.project),
-      h("p", { class: "muted" },
-        "mode: " + bs.mode + " · " + beads.length + " beads · " +
-        "3-leg gate: ① PR merged ② CI green ③ human approval. " +
-        "Unverifiable legs surface as blockers — never a silent pass."),
-      h("div", { class: "btnrow" },
-        h("button", {
-          onclick: async () => {
-            try { await api("/issues/bridge/sync", { method: "POST", body: { project: state.project } }); banner("bridge synced", "ok"); render(); }
-            catch (e) { banner(e.message); }
-          },
-        }, "sync bridge"),
-        h("button", {
-          onclick: async () => {
-            try { await api("/ledger/poll", { method: "POST", body: {} }); banner("polled", "ok"); render(); }
-            catch (e) { banner(e.message); }
-          },
-        }, "poll tick")),
-      ...["ready", "claimed", "review", "closed"].map((s) =>
-        h("div", {},
-          h("h4", {}, s + " (" + byState(s).length + ")"),
-          byState(s).length
-            ? h("div", { class: "tblwrap" },
-              h("table", {},
-                h("tr", {}, h("th", { scope: "col" }, "bead"), h("th", { scope: "col" }, "title"),
-                  h("th", { scope: "col" }, "state"), h("th", { scope: "col" }, "claim"),
-                  h("th", { scope: "col" }, "gate"), h("th", { scope: "col" }, "blockers"),
-                  h("th", { scope: "col" }, "")),
-                byState(s).map(beadRow)))
-            : emptyBox("no beads " + s + " yet"))),
-    );
-  }).catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
-}
-
-// --- issues / bridge (WS1 1c) ----------------------------------------------
-function issuesView() {
-  const box = h("div", { class: "card" }, loading("bridge"));
-  Promise.all([
-    api("/issues/bridge/eligibility?project=" + state.project),
-    api("/issues/linked?project=" + state.project),
-    api("/issues/bridge/status?project=" + state.project),
-  ]).then(([rules, linked, bs]) => {
-    box.replaceChildren(
-      h("h3", {}, "Issues → Beads (auto bridge)"),
-      h("p", { class: "muted" },
-        "mode: " + bs.mode + " · eligibility: "),
-      h("div", { class: "btnrow" },
-        rules ? ["repo", "label", "state"].filter((k) => rules[k]).map((k) =>
-          h("span", { class: "chip dim" }, k + ": " + rules[k]))
-              : h("span", { class: "muted" }, "n/a")),
-      h("h4", {}, "linked (" + linked.length + ")"),
-      linked.length
-        ? h("div", { class: "tblwrap" },
-          h("table", {},
-            h("tr", {}, h("th", { scope: "col" }, "issue"), h("th", { scope: "col" }, "bead"),
-              h("th", { scope: "col" }, "state"), h("th", { scope: "col" }, "title")),
-            linked.map((l) => h("tr", {},
-              h("td", {}, l.issue ? (l.issue.repo || "") + "#" + l.issue.number : "—"),
-              h("td", { class: "muted" }, l.bead),
-              h("td", { class: "st-" + l.state }, l.state),
-              h("td", {}, l.title)))))
-        : emptyBox("no linked issues — run the bridge sync from the Work tab"),
-      h("p", { class: "muted" },
-        "The bridge is automatic and idempotent; there is no manual convert " +
-        "button (PLAN §3)."));
-  }).catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }
 
@@ -1700,37 +1537,6 @@ function libraryTab() {
   return h("div", {}, items, loadouts, snaps);
 }
 
-// --- fleet (WS1 1b cross-project views) ----------------------------------------
-function fleetTab() {
-  const mk = (title, path) => {
-    const box = h("div", { class: "card" }, loading(title.toLowerCase()));
-    api(path).then((beads) => box.replaceChildren(
-      h("h3", {}, title + " (" + beads.length + ")"),
-      beads.length ? h("div", { class: "tblwrap" },
-        h("table", {},
-          h("tr", {}, h("th", { scope: "col" }, "project"), h("th", { scope: "col" }, "bead"),
-            h("th", { scope: "col" }, "title"), h("th", { scope: "col" }, "state"),
-            h("th", { scope: "col" }, "claim")),
-          beads.map((b) => h("tr", {},
-            h("td", {}, b.project),
-            h("td", { class: "muted" }, b.id),
-            h("td", {}, b.title),
-            h("td", { class: "st-" + b.state }, b.state),
-            h("td", { class: "muted" },
-              b.claim ? "@" + b.claim.by : "—")))))
-        : emptyBox("none")))
-      .catch((e) => box.replaceChildren(errBox(e.message)));
-    return box;
-  };
-  return h("div", {},
-    h("p", { class: "muted" },
-      "Cross-project ledger views. Re-claimable on stale lease OR lease " +
-      "expiry, whichever hits first (contracts.md §4)."),
-    mk("Ready", "/fleet/ready"),
-    mk("Claimed", "/fleet/claims"),
-    mk("Closed", "/fleet/closed"));
-}
-
 // --- foreman side panel ------------------------------------------------------
 // Built once and kept alive across renders: switching tabs re-attaches the
 // same element, so the conversation, scroll position and draft input survive.
@@ -1742,7 +1548,7 @@ function buildForemanPanel() {
   const msgs = h("div", { class: "chat-msgs", "aria-live": "polite" });
   const input = h("textarea", {
     rows: "2", "aria-label": "message the foreman",
-    placeholder: "e.g. what beads are ready? claim one and walk me through it",
+    placeholder: "e.g. what projects do we have? set one up for me",
   });
   const send = h("button", { type: "button" }, "Send");
   const clearBtn = h("button", { class: "ghost", type: "button" }, "clear");
@@ -1942,11 +1748,6 @@ function settingsTab() {
   const field = (label, k, el, hint) =>
     h("label", { class: "f" }, label + " ", reg(k, el),
       hint ? h("span", { class: "hint" }, hint) : null);
-  const check = (k, label, hint) => {
-    const c = h("input", { type: "checkbox" });
-    return h("label", { class: "f check" }, reg(k, c), " " + label,
-      hint ? h("span", { class: "hint" }, hint) : null);
-  };
   const num = (k, label, hint) => field(label, k, input("number"), hint);
 
   const raw = h("textarea", { rows: "12", "aria-label": "settings raw JSON" });
@@ -2230,16 +2031,7 @@ function settingsTab() {
         "fallback owner when creating/importing a project without one — "
         + "Discover GitHub identity fills this dropdown")),
     identBox,
-    num("github.poll_minutes", "Poll interval (min)"),
-    check("github.mock", "Mock mode", "offline: issues/PRs/CI served from <data-dir>/mock-github.json"),
-    check("github.no_ci_pass", "no-CI repos pass leg ②", "locked gate behaviour: a repo without CI counts as green"),
     ghNote,
-  );
-  const ld = h("div", { class: "card" },
-    h("h3", {}, "Ledger"),
-    num("ledger.lease_minutes", "Lease (min)"),
-    num("ledger.heartbeat_minutes", "Heartbeat (min)"),
-    num("ledger.stale_factor", "Stale factor", "a claim goes stale at 2× the heartbeat"),
   );
   // LLM model selector — dropdown fed live from the provider's /v1/models.
   // A text box stays as a fallback so a model can still be set when the
@@ -2294,16 +2086,14 @@ function settingsTab() {
       "OpenAI-compatible provider — llm nodes and the model list read from it"),
   );
   const gw = h("div", { class: "card" },
-    h("h3", {}, "Gateway / OAuth"),
-    field("Bridge label", "bridge.label", input("text")),
+    h("h3", {}, "OAuth"),
     num("oauth.port", "PKCE loopback port", "legacy web-flow callback port — the device flow (Authorize) does not use it"),
-    field("Outbox dir", "gateway.outbox", input("text")),
   );
   const adv = h("details", {},
     h("summary", {}, "Advanced — raw JSON"),
     raw);
 
-  const box = h("div", { class: "cards" }, gh, ld, h("div", { class: "card" }, wf, gw, adv));
+  const box = h("div", { class: "cards" }, gh, h("div", { class: "card" }, wf, gw, adv));
 
   // keep the reminder in step with the port field and with loaded settings
   in0["oauth.port"].addEventListener("input", refreshGhNote);
@@ -2347,18 +2137,8 @@ function settingsTab() {
           scope: in0["github.scope"].value || "repo",
           token_file: ghTokFile,
           default_owner: (in0["github.default_owner"].value || "").trim(),
-          poll_minutes: Number(in0["github.poll_minutes"].value) || 5,
-          mock: in0["github.mock"].checked,
-          no_ci_pass: in0["github.no_ci_pass"].checked,
         },
-        ledger: {
-          lease_minutes: Number(in0["ledger.lease_minutes"].value) || 30,
-          heartbeat_minutes: Number(in0["ledger.heartbeat_minutes"].value) || 5,
-          stale_factor: Number(in0["ledger.stale_factor"].value) || 2,
-        },
-        bridge: { label: in0["bridge.label"].value || "bead" },
         oauth: { port: Number(in0["oauth.port"].value) || 8742 },
-        gateway: { outbox: in0["gateway.outbox"].value || "outbox" },
       };
       const custom = (modelCustom.value || "").trim();
       const model = custom || modelSel.value;

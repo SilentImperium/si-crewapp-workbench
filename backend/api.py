@@ -14,8 +14,7 @@ import urllib.request
 import webbrowser
 
 import projects
-import ledger
-import bridge
+import github
 import library
 import emitters
 import workflow
@@ -43,6 +42,25 @@ def init(data_dir):
 
     def mut(doc):
         library.seed(doc)
+        # beads-removal migration: the factory ledger is gone (issue
+        # execution lives in Kiro Crew / Issue Radar). Drop its remnants
+        # from old stores — orphaned keys are harmless but confusing.
+        doc.pop("beads", None)
+        settings = doc.get("settings") or {}
+        for key in ("ledger", "bridge", "gateway"):
+            settings.pop(key, None)
+        gh = settings.get("github") or {}
+        for key in ("poll_minutes", "mock", "no_ci_pass"):
+            gh.pop(key, None)
+        for proj in (doc.get("projects") or {}).values():
+            proj.pop("ledger", None)
+            steps = [s for s in proj.get("steps", [])
+                     if s.get("id") != "ledger-init"]
+            for s in steps:
+                if s.get("id") == "radar-onboard":
+                    s["name"] = next(nm for sid, nm in projects.CODE_REPO_STEPS
+                                     if sid == "radar-onboard")
+            proj["steps"] = steps
     _STORE.save(mut)
 
 
@@ -109,7 +127,7 @@ def _route(method, path, body=None):
     # --- github identity discovery (read-only; needs a token) ----------------
     if p == "/github/identity" and m == "GET":
         try:
-            return 200, bridge.identity(_STORE)
+            return 200, github.identity(_STORE)
         except ValueError as e:
             return 400, {"error": str(e)}
         except RuntimeError as e:
@@ -222,6 +240,7 @@ def _route(method, path, body=None):
             return 404, {"error": "no such project: %s" % pid}
         st = projects.project_state(proj)
         projects.verify_git_baseline_step(st["steps"], _STORE, proj)
+        projects.verify_radar_step(st["steps"], proj)
         return 200, st
     if p.startswith("/projects/") and p.endswith("/setup"):
         pid = p[len("/projects/"):-len("/setup")]
@@ -230,6 +249,7 @@ def _route(method, path, body=None):
             return 404, {"error": "no such project: %s" % pid}
         out = [dict(s) for s in proj["steps"]]
         projects.verify_git_baseline_step(out, _STORE, proj)
+        projects.verify_radar_step(out, proj)
         return 200, out
     if p.startswith("/projects/") and p.endswith("/setup/run") and m == "POST":
         pid = p[len("/projects/"):-len("/setup/run")]
@@ -566,91 +586,6 @@ def _route(method, path, body=None):
         return 502, {"error": tok.get("error_description") or err
                      or "token poll failed (unexpected github response)"}
 
-    # --- ledger (WS1 1b) ----------------------------------------------------
-    if p == "/ledger/beads" and m == "GET":
-        proj = q.get("project", [""])[0] or None
-        return 200, ledger.beads(_STORE, proj)
-    if p == "/ledger/ready" and m == "GET":
-        proj = q.get("project", [""])[0] or None
-        return 200, ledger.ready(_STORE, proj)
-    if p == "/ledger/claim" and m == "POST":
-        b = body or {}
-        try:
-            return 200, ledger.claim(_STORE, _DATA_DIR,
-                                     b.get("project"), b.get("bead"),
-                                     b.get("by") or "anonymous")
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/ledger/release" and m == "POST":
-        b = body or {}
-        try:
-            return 200, ledger.release(_STORE, _DATA_DIR,
-                                       b.get("project"), b.get("bead"))
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/ledger/heartbeat" and m == "POST":
-        b = body or {}
-        try:
-            return 200, ledger.heartbeat(_STORE, b.get("project"),
-                                         b.get("bead"),
-                                         b.get("by") or "anonymous")
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/ledger/approve" and m == "POST":
-        b = body or {}
-        try:
-            return 200, ledger.approve(_STORE, _DATA_DIR,
-                                       b.get("project"), b.get("bead"),
-                                       b.get("by") or "anonymous")
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/ledger/link-pr" and m == "POST":
-        b = body or {}
-        try:
-            return 200, ledger.link_pr(_STORE, _DATA_DIR,
-                                       b.get("project"), b.get("bead"),
-                                       int(b.get("number")))
-        except (ValueError, KeyError, TypeError) as e:
-            return 400, {"error": str(e)}
-    if p == "/ledger/learn" and m == "POST":
-        b = body or {}
-        try:
-            return 200, ledger.add_learning(_STORE, b.get("project"),
-                                            b.get("bead"),
-                                            b.get("text", ""))
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/ledger/learnings" and m == "GET":
-        proj = q.get("project", [""])[0] or None
-        out = []
-        for b in ledger.beads(_STORE, proj):
-            for l in b.get("learnings") or []:
-                out.append(dict(l, bead=b["id"], state=b["state"]))
-        return 200, out
-    if p == "/ledger/poll" and m == "POST":
-        return 200, {"polled": ledger.poll_once(_STORE, _DATA_DIR)}
-
-    # --- issues / bridge (WS1 1c) -------------------------------------------
-    if p == "/issues/linked" and m == "GET":
-        proj = q.get("project", [""])[0] or None
-        return 200, bridge.linked_issues(_STORE.load(), proj)
-    if p == "/issues/bridge/status" and m == "GET":
-        proj = q.get("project", [""])[0] or None
-        return 200, bridge.status(_STORE, _DATA_DIR, proj)
-    if p == "/issues/bridge/eligibility" and m == "GET":
-        doc = _STORE.load()
-        proj = q.get("project", [""])[0]
-        if proj:
-            return 200, bridge.eligibility_rules(doc, proj)
-        return 200, {pid: bridge.eligibility_rules(doc, pid)
-                     for pid in doc["projects"]}
-    if p == "/issues/bridge/sync" and m == "POST":
-        b = body or {}
-        try:
-            return 200, bridge.sync(_STORE, _DATA_DIR, b.get("project"))
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-
     # --- library (WS2) --------------------------------------------------------
     if p == "/library/items" and m == "GET":
         return 200, library.list_items(_STORE,
@@ -742,16 +677,6 @@ def _route(method, path, body=None):
                 _STORE, _DATA_DIR, b.get("project"), b.get("harnesses"))
         except (ValueError, KeyError) as e:
             return 400, {"error": str(e)}
-
-    # --- fleet (WS1 1b views) --------------------------------------------------
-    if p == "/fleet/ready" and m == "GET":
-        return 200, ledger.ready(_STORE)
-    if p == "/fleet/claims" and m == "GET":
-        return 200, [b for b in ledger.beads(_STORE)
-                     if b["state"] == "claimed"]
-    if p == "/fleet/closed" and m == "GET":
-        return 200, [b for b in ledger.beads(_STORE)
-                     if b["state"] == "closed"]
 
     # --- workflow engine (WS4) ---------------------------------------------------
     if p == "/workflow/graph" and m == "GET":

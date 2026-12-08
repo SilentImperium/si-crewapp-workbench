@@ -10,13 +10,11 @@ import shutil
 import subprocess
 import time
 
-import bridge
-import ledger
+import github
 
 CODE_REPO_STEPS = [
     ("git-baseline", "git clone with a GitHub origin remote"),
-    ("radar-onboard", "register with crew + Issue Radar"),
-    ("ledger-init", "attach to the factory ledger"),
+    ("radar-onboard", "live-verify + guide: connected in Issue Radar"),
     ("provisioning", "provisioning approach (config-emit lands in WS2)"),
 ]
 
@@ -115,7 +113,6 @@ def create_project(store, spec):
             "radar": {"crew": spec.get("crew", ""),
                       "registered": bool(spec.get("radar", True))},
             "pinned": bool(spec.get("pinned", False)),
-            "ledger": {"attached": False},
             "loadout": {"ref": spec.get("loadout", "core"), "profile": "default"},
             "steps": [{"id": sid, "name": nm, "enabled": True,
                        "status": "needs-run", "last_run": None, "note": None}
@@ -215,7 +212,6 @@ def remove_project(store, pid, delete_files=False):
 
     def mut(d):
         d["projects"].pop(pid, None)
-        d.setdefault("beads", {}).pop(pid, None)  # its ledger namespace
         return proj
     store.save(mut)
     return {"removed": pid, "name": proj.get("name"), "files": files}
@@ -260,7 +256,7 @@ def _safe_git_init(path):
 def _bootstrap_git(proj, doc):
     """git init + origin remote, then make the GitHub side real: commit
     what's on disk, create the repo if missing, push. ``doc`` is the live
-    store document — passed through to bridge.ensure_repo (the store lock
+    store document — passed through to github.ensure_repo (the store lock
     is not reentrant, so nothing here may re-load the store). Never
     destructive:
     init preserves existing files, an origin remote that already points
@@ -328,7 +324,7 @@ def _bootstrap_git(proj, doc):
                     len(files), "" if len(files) == 1 else "s"))
             else:
                 notes.append("folder empty — nothing to commit yet")
-        ok, why = bridge.ensure_repo(doc, owner, repo)
+        ok, why = github.ensure_repo(doc, owner, repo)
         if not ok:
             return False, ("local git ok%s, but the GitHub repo isn't ready: "
                            "%s" % ((" (%s)" % "; ".join(notes)) if notes
@@ -383,7 +379,7 @@ def verify_git_baseline(store, proj, fresh=False):
     repo = proj.get("repo") or {}
     owner, name = repo.get("owner"), repo.get("repo")
     doc = store.load()
-    key = (owner, name, bool(ledger._token(doc)))
+    key = (owner, name, bool(github._token(doc)))
     hit = None if fresh else _V_CACHE.get(key)
     if hit is not None and time.time() - hit[0] < 60:
         return hit[1], hit[2]
@@ -393,7 +389,7 @@ def verify_git_baseline(store, proj, fresh=False):
             "git-baseline: I'll create the repo, commit what's on disk and "
             "push")
     else:
-        state, why = bridge.github_repo_state(doc, owner, name)
+        state, why = github.github_repo_state(doc, owner, name)
         url = "https://github.com/%s/%s" % (owner, name)
         target = "%s/%s" % (owner, name)
         path = proj.get("path")
@@ -433,6 +429,92 @@ def verify_git_baseline_step(steps, store, proj, fresh=False):
     return steps
 
 
+# --- Issue Radar: live registry verify (the workbench NEVER writes it) ------
+# Issue Radar owns $KIROCREW_HOME/apps/issue-radar/data/config.json; the
+# workbench only reads it. A connected repo is a row in its "repos" list;
+# a missing provider/host means GitHub (Issue Radar's defaults). Absent or
+# malformed config is "not connected" — never an error, never a crash
+# (Radar-off-tolerant, contracts.md).
+
+def _radar_config_path():
+    crew_home = os.environ.get("KIROCREW_HOME") or os.path.join(
+        os.path.expanduser("~"), ".kiro", "crew")
+    return os.path.join(crew_home, "apps", "issue-radar", "data",
+                        "config.json")
+
+
+def _radar_registry():
+    """Issue Radar's connected-repos list, or None when the app is absent,
+    the config is missing/malformed, or anything else is off. Read-only."""
+    try:
+        with open(_radar_config_path(), "r", encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cfg, dict):
+        return None
+    repos = cfg.get("repos")
+    return [r for r in repos if isinstance(r, dict)] \
+        if isinstance(repos, list) else None
+
+
+def _radar_entry(registry, owner, repo):
+    """The registry entry for owner/repo, if any. Case-insensitive on
+    owner/repo (as Issue Radar matches); only GitHub entries count — a
+    missing provider/host means github/github.com, an explicit other
+    provider/host is not this project's GitHub repo."""
+    if not registry or not owner or not repo:
+        return None
+    for entry in registry:
+        provider = (entry.get("provider") or "github").strip().lower()
+        host = (entry.get("host") or "github.com").strip().lower()
+        if provider != "github" or host not in ("", "github.com"):
+            continue
+        if ((entry.get("owner") or "").strip().lower() == owner.lower()
+                and (entry.get("repo") or "").strip().lower()
+                == repo.lower()):
+            return entry
+    return None
+
+
+def _radar_check(owner, repo):
+    """(status, note) for owner/repo against Issue Radar's live registry.
+    Pure file read — never touches the workbench store (safe inside a
+    store.save mutate) and never writes Issue Radar's config."""
+    if not owner or not repo:
+        return "needs-run", ("no GitHub owner/repo on the project — set "
+                             "them (Overview → Update), then re-run")
+    slug = "%s/%s" % (owner, repo)
+    entry = _radar_entry(_radar_registry(), owner, repo)
+    if entry is None:
+        return "needs-run", ("not connected in Issue Radar — open Issue "
+                             "Radar and connect %s there (the workbench "
+                             "never writes Issue Radar's registry for "
+                             "you)" % slug)
+    if entry.get("enabled", True) is False:
+        return "needs-run", ("Issue Radar has %s but the entry is "
+                             "disabled — enable it in Issue Radar" % slug)
+    return "done", "verified live: Issue Radar's registry has %s" % slug
+
+
+def verify_radar_onboard(proj):
+    """Live: is this project connected in Issue Radar's registry?
+    Read-only; returns (status, note)."""
+    repo = proj.get("repo") or {}
+    return _radar_check(repo.get("owner"), repo.get("repo"))
+
+
+def verify_radar_step(steps, proj):
+    """In-place: swap the radar-onboard entry's status/note for the
+    live-verified truth — same contract as verify_git_baseline_step: the
+    pipeline must never show a stale 'done' from a stored flag."""
+    status, note = verify_radar_onboard(proj)
+    for s in steps:
+        if s.get("id") == "radar-onboard":
+            s["status"], s["note"] = status, note
+    return steps
+
+
 def import_project(store, path):
     report = detect(path)
     if report.get("error"):
@@ -447,7 +529,10 @@ def import_project(store, path):
         ok, why = _safe_git_init(report["path"])
         git_note = why
         report["is_git"] = ok
-    report["steps"] = _plan_steps(report)
+    entry = _radar_entry(_radar_registry(), owner, repo)
+    report["steps"] = _plan_steps(
+        report, radar_connected=bool(entry)
+        and entry.get("enabled", True) is not False)
     report["project"] = pid
     if pid in store.load()["projects"]:
         # already imported: never dead-end on "exists" and never wipe a
@@ -468,13 +553,13 @@ def import_project(store, path):
     return report
 
 
-def _plan_steps(report):
+def _plan_steps(report, radar_connected=False):
     out = []
     for sid, nm in CODE_REPO_STEPS:
         if sid == "git-baseline":
             st = "done" if report["github_remote"] else "needs-run"
         elif sid == "radar-onboard":
-            st = "done" if report["marker"] else "needs-run"
+            st = "done" if radar_connected else "needs-run"
         else:
             st = "needs-run"
         out.append({"id": sid, "name": nm, "status": st})
@@ -482,10 +567,16 @@ def _plan_steps(report):
 
 
 def project_state(project):
+    repo = project.get("repo") or {}
+    entry = _radar_entry(_radar_registry(), repo.get("owner"),
+                         repo.get("repo"))
     chips = {
-        "repo": "green" if project["repo"].get("owner") else "red",
-        "radar": "green" if project["radar"].get("registered") else "amber",
-        "ledger": "green" if project["ledger"].get("attached") else "red",
+        "repo": "green" if repo.get("owner") else "red",
+        # Radar-off-tolerant (contracts.md): Issue Radar absent/not
+        # connected is amber, never red — the workbench does not own it.
+        "radar": "green" if (entry
+                             and entry.get("enabled", True) is not False)
+                 else "amber",
     }
     if project.get("path"):
         det = detect(project["path"])
@@ -497,7 +588,6 @@ def project_state(project):
                        "note": s.get("note"),
                        "enabled": s.get("enabled", True)}
                       for s in project["steps"]],
-            "frontier": None,   # filled by the ledger (WS1 1b)
             "updated": project.get("updated")}
 
 
@@ -560,12 +650,12 @@ def run_step(store, pid, step_id=None):
                         s["note"] = ("no local folder to check — git-baseline "
                                      "needs a clone; set a Local folder or "
                                      "import the repo (owner/repo are set, so "
-                                     "the bridge and gate can reach it)")
+                                     "the GitHub side can still be reached)")
                     else:
                         s["note"] = ("no local folder and no GitHub owner/repo "
                                      "set — give the project a Local folder "
                                      "(or import it), or set owner/repo for "
-                                     "bridge/gate access")
+                                     "GitHub API access")
                 else:
                     # a path but no slug: make it a git repo and say exactly
                     # what is missing — never a silent red
@@ -578,8 +668,8 @@ def run_step(store, pid, step_id=None):
                         else:
                             s["note"] = ("the folder %s doesn't exist — "
                                          "create it, or set the GitHub "
-                                         "owner/repo so the bridge/gate can "
-                                         "reach the repo without a local "
+                                         "owner/repo so the GitHub side "
+                                         "can be reached without a local "
                                          "clone" % proj["path"])
                     elif det.get("is_git"):
                         s["note"] = ("git repo present but no GitHub origin — "
@@ -597,18 +687,13 @@ def run_step(store, pid, step_id=None):
                         else:
                             s["note"] = why
             elif s["id"] == "radar-onboard":
-                if proj.get("path"):
-                    mpath = os.path.join(proj["path"], MARKER_FILE)
-                    with open(mpath, "w", encoding="utf-8") as f:
-                        json.dump({"radar": proj["radar"],
-                                   "crew": proj["radar"].get("crew"),
-                                   "ts": _now()}, f, indent=2)
-                proj["radar"]["registered"] = True
-                s["status"] = "done"
-            elif s["id"] == "ledger-init":
-                proj["ledger"]["attached"] = True
-                doc["beads"].setdefault(pid, {})   # factory ledger namespace
-                s["status"] = "done"
+                # live verify + guide: re-read Issue Radar's registry from
+                # disk (never the store — the lock is not reentrant, and
+                # the workbench never writes Issue Radar's config)
+                repo = proj.get("repo") or {}
+                status, note = _radar_check(repo.get("owner"),
+                                            repo.get("repo"))
+                s["status"], s["note"] = status, note
             elif s["id"] == "provisioning":
                 # WS2 placeholder: config-emit isn't wired yet, so there is
                 # genuinely nothing to provision. Never fake progress — say

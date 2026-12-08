@@ -187,8 +187,9 @@ DEFAULT_SEED_ITEMS = [
         "content": {"inline":
             "# SI Workbench Foreman\n\n"
             "Drives the workbench through the MCP tool surface "
-            "(backend/mcp.py): project setup, ledger claim/approve, "
-            "issue→bead bridge, and library generation.\n\n"
+            "(backend/mcp.py): project setup, Issue Radar connection "
+            "checks, harness provisioning, and library generation. "
+            "Issue execution itself lives in Kiro Crew (Issue Radar).\n\n"
             "Runs on local inference (127.0.0.1:1234) and never manages "
             "the inference server (PLAN §9).\n"},
     },

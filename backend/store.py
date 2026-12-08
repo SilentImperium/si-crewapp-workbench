@@ -17,21 +17,10 @@ DEFAULT_DOC = {
             "scope": "repo",
             "token_file": "github-token", # 0600 under the app data dir
             "default_owner": "",          # fallback owner for new projects
-            "no_ci_pass": True,           # locked: no-CI repos pass leg ②
-            "poll_minutes": 5,
-            "mock": False,
         },
-        "ledger": {
-            "lease_minutes": 30,
-            "heartbeat_minutes": 5,
-            "stale_factor": 2,
-        },
-        "bridge": {"label": "bead"},
         "oauth": {"port": 8742},
-        "gateway": {"outbox": "outbox"},
     },
     "projects": {},
-    "beads": {},
     "workflow_runs": {},
     "library": {"items": {}, "loadouts": {}, "snapshots": []},
     "chat": {"messages": []},   # foreman conversation (OpenAI message shape)

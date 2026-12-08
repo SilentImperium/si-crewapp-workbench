@@ -34,27 +34,24 @@
           <mxGeometry x="60" y="560" width="340" height="46" as="geometry" />
         </mxCell>
 
-        <!-- ============ Column B: SI Workbench (new app) ============ -->
-        <mxCell id="colB" value="SI Workbench — new app (one app, tabs)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#666666;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
+        <!-- ============ Column B: SI Workbench (this app) ============ -->
+        <mxCell id="colB" value="SI Workbench — one app, tabs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#666666;verticalAlign=top;fontStyle=1;fontSize=14;" vertex="1" parent="1">
           <mxGeometry x="460" y="40" width="560" height="880" as="geometry" />
         </mxCell>
-        <mxCell id="bUi" value="UI — tabs: Projects · Library · Fleet · Settings&#10;project sub-tabs: Overview · Setup · Work · Issues · Harnesses (+ Workflow later)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="bUi" value="UI — tabs: Projects · Library · Settings&#10;project sub-tabs: Overview · Setup · Generate · Workflow" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="480" y="100" width="520" height="64" as="geometry" />
         </mxCell>
         <mxCell id="bBackend" value="Backend (stdlib-only Python)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#999999;verticalAlign=top;fontStyle=1;fontSize=12;dashed=0;" vertex="1" parent="1">
           <mxGeometry x="480" y="190" width="520" height="560" as="geometry" />
         </mxCell>
-        <mxCell id="bPipeline" value="Setup pipeline — idempotent, toggleable, non-blocking&#10;git-baseline · radar-onboard · ledger-init · provisioning" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="bPipeline" value="Setup pipeline — idempotent, live-verified, non-blocking&#10;git-baseline · radar-onboard (live verify + guide) · provisioning" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="220" width="480" height="52" as="geometry" />
         </mxCell>
-        <mxCell id="bBridge" value="Issue→Bead bridge — automatic, idempotent, Radar-off-tolerant&#10;(app backend / MCP / cron)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+        <mxCell id="bGithub" value="GitHub helpers (github.py) — OAuth PKCE token · identity ·&#10;ensure repo · live repo state (read-mostly, no polling/webhooks)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="286" width="480" height="52" as="geometry" />
         </mxCell>
-        <mxCell id="bLedger" value="Factory ledger — one cross-repo beads work graph&#10;frontier → atomic claim → heartbeat → update → close" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="500" y="352" width="480" height="60" as="geometry" />
-        </mxCell>
-        <mxCell id="bGate" value="3-leg completion gate: ① PR merged ② CI green ③ human approval" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
-          <mxGeometry x="500" y="426" width="480" height="44" as="geometry" />
+        <mxCell id="bRadarVerify" value="Radar live-verify — reads Issue Radar's registry from disk&#10;on every view; read-only · Radar-off-tolerant: amber, never red" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="500" y="352" width="480" height="52" as="geometry" />
         </mxCell>
         <mxCell id="bLibrary" value="Library — rules · skills · agents · MCP · prompts · hooks&#10;+ loadouts + snapshots" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="500" y="484" width="480" height="52" as="geometry" />
@@ -71,7 +68,7 @@
         <mxCell id="bStore" value="Store: v1 JSON / git-backed  →  Dolt server (later, multi-writer)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;" vertex="1" parent="1">
           <mxGeometry x="480" y="770" width="520" height="48" as="geometry" />
         </mxCell>
-        <mxCell id="bNote" value="Ledger + dispatch only — the workbench never runs agents" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;fontStyle=2;" vertex="1" parent="1">
+        <mxCell id="bNote" value="Setup + provisioning + orchestration — issue execution lives in Kiro Crew; the workbench never runs agents" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=10;fontStyle=2;" vertex="1" parent="1">
           <mxGeometry x="480" y="830" width="520" height="30" as="geometry" />
         </mxCell>
 
@@ -99,28 +96,13 @@
         <mxCell id="e1" value="intake" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="aIssues" target="aRadar">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e2" value="eligible issues" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="aRadar" target="bBridge">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e3" value="create / update" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bBridge" target="bLedger">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e4" value="claim / dispatch (signal only)" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bLedger" target="aCrews">
+        <mxCell id="e2" value="registry file (read-only)" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;dashed=1;" edge="1" parent="1" source="aRadar" target="bRadarVerify">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e5" value="work → PRs" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="aCrews" target="aCi">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e6" value="merge + CI green" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="aCi" target="bGate">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e7" value="close bead" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bGate" target="bLedger">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e8" value="state" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bLedger" target="aGateway">
-          <mxGeometry relative="1" as="geometry" />
-        </mxCell>
-        <mxCell id="e9" value="work-attached learnings (one-way, opt-in)" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;dashed=1;" edge="1" parent="1" source="bLedger" target="aMemory">
+        <mxCell id="e8" value="spawn · NDJSON proxy (HMAC)" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="aGateway" target="bBackend">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e10" value="REST + SSE" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bUi" target="bBackend">
@@ -147,7 +129,13 @@
         <mxCell id="e17" value="hosts app" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="aHost" target="bUi">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e18" value="persist" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bLedger" target="bStore">
+        <mxCell id="e18" value="persist" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bBackend" target="bStore">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e19" value="identity · ensure · live state" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="bGithub" target="aRepos">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e20" value="issue execution (native)" style="edgeStyle=orthogonalEdgeStyle;html=1;rounded=0;fontSize=10;" edge="1" parent="1" source="aRadar" target="aCrews">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
       </root>

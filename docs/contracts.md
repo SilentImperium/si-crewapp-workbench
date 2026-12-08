@@ -1,8 +1,9 @@
-# SI Workbench — External Contracts (v1)
+# SI Workbench — External Contracts
 
-The §4.5 crossings, locked so the spine builds against mocks, not the real
-systems. Anything marked **provisional** is a stub contract to be reconciled
-with the real counterpart when it exists.
+The workbench's crossings with external systems, kept current after the
+beads removal (issue execution now lives in Kiro Crew with Issue Radar).
+Anything marked **provisional** is a stub contract to be reconciled with
+the real counterpart when it exists.
 
 ## 1. GitHub (token + API)
 
@@ -12,56 +13,51 @@ GitHub App). Client id ships as a default; BYO override in Settings.
 - Scope: `repo`.
 - Token lifetime: OAuth App user access tokens live ~1 h; **no refresh token
   in v1**. On expiry/revocation the UI re-runs the PKCE popup
-  ("re-authorize"). A poll tick that finds an expired token surfaces a
-  **re-auth blocker** on the affected legs — never a silent pass.
+  ("re-authorize").
 - Token storage: single file `github-token` in the app data dir, mode `0600`.
+  The name is an internal detail (Settings echoes it back, never editable).
 
 **PKCE callback (locked):** fixed loopback listener, `127.0.0.1:<oauth.port>`
 (default **8742**), `/oauth/callback` only. A *fixed* port is deliberate:
 GitHub OAuth Apps require a registered redirect URI, and a dynamic loopback
 port is not reliably accepted. This is the one browser→loopback exception to
-the "no self-managed port" rule (PLAN §9) — it binds to loopback only.
+the "no self-managed port" rule — it binds to loopback only.
 
-**Polling (no hosted webhooks in v1):** a background tick in the backend
-re-checks open beads' gate legs every `poll_minutes` (default **5**):
+**What the workbench calls (read-mostly, `backend/github.py`):**
 
-- Leg ① PR merged: `GET /repos/{o}/{r}/pulls/{n}` → `state == "closed" && merged_at`.
-- Leg ② CI green: `GET /repos/{o}/{r}/commits/{sha}/check-runs` →
-  the three-case rule (canonical-model §4).
-- Rate limits: on `403`/`429` with `x-ratelimit-remaining: 0` → exponential
-  backoff (60 s → 30 min cap), leg marked `unverifiable` (blocker), tick
-  resumes next interval. Never a silent pass.
-- **Mock mode:** `settings.github.mock = true` → legs are driven by a local
-  JSON fixture file instead of the API, so the gate mechanics are provable
-  before a real merge (WS1 proof gate, step 1 of 2).
-- **Bridge issue listing:** mock mode reads `data/mock-github.json`; real
-  mode fetches open issues with the configured label via
-  `GET /repos/{o}/{r}/issues`. A missing token or a failed fetch is reported
-  as an error in the sync report — never silently treated as "no issues".
+- Identity: `GET /user` + `GET /user/orgs` (owner pick-list in forms).
+- Repo ensure: `POST /user/repos` or `POST /orgs/{owner}/repos` when
+  git-baseline needs the repo created; private + empty, idempotent
+  (422 "already exists" = success).
+- Repo state: `GET /repos/{o}/{r}` — "exists" / "missing" (only trustworthy
+  with a token) / "unknown".
+- No polling, no webhooks, no CI/PR leg tracking in the workbench. Issue
+  and PR state is Kiro Crew / Issue Radar territory now.
 
-## 2. Crew Gateway (state shape)
+## 2. Issue Radar registry (read-only)
 
-**Provisional** — the real gateway API is not fixed. v1 publishes a
-minimal JSON stub to an outbox directory (`data/outbox/`, one file per
-signal, name `<ts>-<bead>-<state>.json`):
+The workbench verifies a project's Issue Radar connection by reading
+Issue Radar's own registry file from disk — it **never writes it**:
 
-```json
-{
-  "project": "my-repo",
-  "bead": "bead_x1",
-  "state": "ready" | "claimed" | "review" | "closed",
-  "legs":  { "pr": "merged|open|none", "ci": "green|red|none|unverifiable",
-             "approval": "recorded|missing" },
-  "claim": { "by": "crew-a", "lease_expires": "…", "last_heartbeat": "…" } | null,
-  "ts": "2026-12-07T12:00:00Z"
-}
-```
+- Path: `$KIROCREW_HOME/apps/issue-radar/data/config.json`
+  (default `$KIROCREW_HOME` = `~/.kiro/crew`).
+- Shape: `{"repos": [{"owner", "repo", "provider"?, "host"?, "enabled"?, …}]}`.
+  A matching row = connected; a missing `provider`/`host` means
+  `github`/`github.com` (Issue Radar's defaults).
+- Matching: case-insensitive owner/repo; only GitHub entries count.
+- **Radar-off-tolerant (locked):** an absent app, missing/malformed config,
+  or a disabled entry is reported as *not connected* — amber chip,
+  `needs-run` step with the guidance "Open Issue Radar and connect
+  owner/repo". Never red, never an error, never a crash. The workbench
+  does not own Issue Radar's registry; connecting happens inside
+  Issue Radar.
+- Read live on every `/state` and `/setup` view and on re-running the
+  `radar-onboard` step — a stored "done" flag can never go stale.
 
-The WS1 proof gate runs against this stub only. When the real gateway lands,
-only this file's shape changes.
+## 3. Kiro Crew gateway channel (provisional)
 
-**Gateway ↔ backend channel (provisional):** the gateway spawns the backend
-with a scrubbed env and talks newline-delimited JSON over stdin/stdout:
+The gateway spawns the backend with a scrubbed env and talks
+newline-delimited JSON over stdin/stdout:
 
 ```json
 {"method": "GET", "path": "/projects", "body": null, "x-si-sig": "…"}
@@ -74,20 +70,9 @@ with a scrubbed env and talks newline-delimited JSON over stdin/stdout:
 - The UI reaches the backend **only** via the gateway proxy
   `/apps/<app>/api/*` — same-origin, no CORS, no self-managed public port.
 
-## 3. Local inference endpoint
+## 4. Local inference endpoint
 
-`http://127.0.0.1:1234` is **consumed, never managed** (PLAN §9). The
-workbench does not start, stop, restart, or configure it. WS4 LLM nodes
-call it; a down endpoint = the durable runtime's failure/re-run path
-(canonical-model §7 idempotent nodes), not a workbench responsibility.
-
-## 4. Ledger mechanics (numbers, locked)
-
-- Claim lease: **30 min** (`ledger.lease_minutes`).
-- Heartbeat: every **5 min** from the claimant (`ledger.heartbeat_minutes`).
-- Stale: no heartbeat for **2×** the heartbeat interval (10 min).
-- Re-claimable on **either** stale lease **or** lease expiry — whichever
-  hits first.
-- Bridge eligibility default: open issues in the baseline repo with label
-  `bead` (Settings-overridable), not already bridged; idempotent
-  create/update; Radar-off-tolerant (the bridge runs regardless of radar).
+`http://127.0.0.1:1234` is **consumed, never managed**. The workbench does
+not start, stop, restart, or configure it. Workflow LLM nodes call it; a
+down endpoint = the durable runtime's failure/re-run path (idempotent
+nodes, `backend/workflow.py`), not a workbench responsibility.

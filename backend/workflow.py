@@ -1,6 +1,7 @@
 """Workflow engine (WS4): durable DAG execution on the proven spine.
 
-Run state lives in the ledger store, so a fresh session can resume any run.
+Run state lives in the workbench store, so a fresh session can resume any
+run.
 Node execution is idempotent: each node records a deterministic input hash,
 so a re-entrant run re-runs only incomplete nodes and never re-fires an
 already-succeeded one (PLAN §7). LLM nodes consume the local inference

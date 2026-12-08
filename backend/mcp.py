@@ -39,17 +39,6 @@ TOOLS = {
     "setup.step.enable": ("POST",
                           lambda a: "/projects/%s/setup/enable" % a["id"],
                           "raw"),
-    # ledger
-    "ledger.beads": ("GET", "/ledger/beads", None),
-    "ledger.ready": ("GET", "/ledger/ready", None),
-    "ledger.claim": ("POST", "/ledger/claim", "raw"),
-    "ledger.release": ("POST", "/ledger/release", "raw"),
-    "ledger.approve": ("POST", "/ledger/approve", "raw"),
-    "ledger.learnings": ("GET", "/ledger/learnings", None),
-    # issues
-    "issues.linked": ("GET", "/issues/linked", None),
-    "issues.bridge.status": ("GET", "/issues/bridge/status", None),
-    "issues.bridge.eligibility": ("GET", "/issues/bridge/eligibility", None),
     # library
     "library.items.list": ("GET", "/library/items", None),
     "library.items.add": ("POST", "/library/items", "raw"),
@@ -69,16 +58,11 @@ TOOLS = {
                                 "raw"),
     "library.generate.preview": ("POST", "/generate/preview", "raw"),
     "library.generate.run": ("POST", "/generate/run", "raw"),
-    # fleet
-    "fleet.ready": ("GET", "/fleet/ready", None),
-    "fleet.claims": ("GET", "/fleet/claims", None),
-    "fleet.closed": ("GET", "/fleet/closed", None),
 }
 
 SCHEMA_HINTS = {
     "projects.create": {"name": "str", "path": "str", "owner": "str",
                         "repo": "str", "crew": "str", "radar": "bool"},
-    "ledger.claim": {"project": "str", "bead": "str", "by": "str"},
     "library.items.add": {"type": "rules|skills|agents|mcp|prompts|hooks",
                           "name": "str", "content": {"inline": "str"}},
 }

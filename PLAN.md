@@ -1,5 +1,17 @@
 # SI Workbench — PLAN.md
 
+> **⚠️ SUPERSEDED (2026-12-08).** This document is kept as the historical
+> design/handoff record only. Its **beads** machinery (factory ledger,
+> Issue→Bead bridge, 3-leg completion gate, claim leases, learnings, Fleet
+> view, `/ledger/*` + `/issues/*` + `/fleet/*` routes, `ledger.py`,
+> `bridge.py`) has been **removed from the app**. The workbench is now
+> project setup + harness provisioning + workflow orchestration; issue
+> execution lives in Kiro Crew with Issue Radar watching the repos (the
+> workbench reads Issue Radar's registry live to verify connections and
+> never writes it). Current truth: `README.md`, `docs/canonical-model.md`,
+> `docs/contracts.md`, and the code. Sections below describe the old
+> design and are retained for context — do not build against them.
+
 > **Concept: the single, project-oriented interface for Kiro Crew.**
 > One app, tabs inside. Turns Kiro Crew into the one-stop shop for building
 > software, tools, and workflows — with an agent team working around you.
