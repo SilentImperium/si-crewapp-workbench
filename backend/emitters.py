@@ -55,34 +55,46 @@ def _mcp_json(items, data_dir):
     return servers
 
 
-def _plan_universal(items, data_dir):
-    files = []
-    agents = ["# AGENTS.md", ""]
-    for t in ("rules", "prompts", "skills", "agents"):
-        sel = [i for i in items if i["type"] == t]
-        if not sel:
-            continue
-        agents.append("## %s" % _UNIVERSAL_SECTIONS[t])
-        for i in sel:
-            if t in ("rules", "prompts"):
-                agents.append("### %s\n\n%s\n" % (i["name"], _content_text(i, data_dir)))
-            else:
-                agents.append("- `%s` — %s → `skills/%s.md`"
-                              % (i["id"], i["name"], _slug(i)))
-        agents.append("")
-    files.append({"path": "AGENTS.md", "emitter": "universal",
-                  "content": "\n".join(agents)})
-    for i in items:
-        if i["type"] in ("skills", "agents", "hooks"):
-            files.append({"path": "skills/%s.md" % _slug(i),
-                          "emitter": "universal",
-                          "content": _content_text(i, data_dir)})
-    mcp = [i for i in items if i["type"] == "mcp"]
-    if mcp:
-        files.append({"path": "mcp.json", "emitter": "universal",
-                      "content": json.dumps({"mcpServers": _mcp_json(mcp, data_dir)},
-                                            indent=2)})
-    return files
+def make_universal(rules_file="AGENTS.md", skills_dir="skills",
+                   mcp_file="mcp.json", emitter_id="universal"):
+    """The universal plan shape as a config-driven factory: rules/prompts
+    compose into one context file, skills/agents/hooks become files under
+    the skills dir, mcp items become one json file. The built-in universal
+    harness is this factory at its defaults; a custom harness is the same
+    factory with its own file names — form entry, zero code."""
+
+    def plan(items, data_dir):
+        files = []
+        agents = ["# %s" % os.path.basename(rules_file), ""]
+        for t in ("rules", "prompts", "skills", "agents"):
+            sel = [i for i in items if i["type"] == t]
+            if not sel:
+                continue
+            agents.append("## %s" % _UNIVERSAL_SECTIONS[t])
+            for i in sel:
+                if t in ("rules", "prompts"):
+                    agents.append("### %s\n\n%s\n"
+                                  % (i["name"], _content_text(i, data_dir)))
+                else:
+                    agents.append("- `%s` — %s → `%s/%s.md`"
+                                  % (i["id"], i["name"], skills_dir, _slug(i)))
+            agents.append("")
+        files.append({"path": rules_file, "emitter": emitter_id,
+                      "content": "\n".join(agents)})
+        for i in items:
+            if i["type"] in ("skills", "agents", "hooks"):
+                files.append({"path": "%s/%s.md" % (skills_dir, _slug(i)),
+                              "emitter": emitter_id,
+                              "content": _content_text(i, data_dir)})
+        mcp = [i for i in items if i["type"] == "mcp"]
+        if mcp:
+            files.append({"path": mcp_file, "emitter": emitter_id,
+                          "content": json.dumps(
+                              {"mcpServers": _mcp_json(mcp, data_dir)},
+                              indent=2)})
+        return files
+
+    return plan
 
 
 def _plan_kiro(items, data_dir):
@@ -222,14 +234,258 @@ def _plan_roo(items, data_dir):
     return files
 
 
-EMITTERS = {
-    "universal": _plan_universal,
-    "kiro": _plan_kiro,
-    "claude-code": _plan_claude,
-    "opencode": _plan_opencode,
-    "codex": _plan_codex,
-    "roo": _plan_roo,
+# --- cursor + gemini-cli: ported from the Spanners emitter conventions -------
+
+# Cursor hook events (Spanners emitters/cursor.go cursorHookEventMap).
+_CURSOR_HOOK_EVENTS = {
+    "preToolUse": "beforeShellCommand",
+    "postToolUse": "afterShellCommand",
+    "stop": "stop",
+    "promptSubmit": "beforeSubmitPrompt",
+    "fileEdited": "afterFileEdit",
+    "fileCreated": "afterFileEdit",
+    "sessionStart": "beforeSubmitPrompt",
+    "fileDeleted": "afterFileEdit",
 }
+
+
+def _mdc(description, globs, always_apply, body):
+    """A .cursor/rules file: YAML frontmatter + markdown body."""
+    lines = ["---",
+             "description: %s" % json.dumps(description),
+             "globs: %s" % json.dumps(globs),
+             "alwaysApply: %s" % ("true" if always_apply else "false"),
+             "---"]
+    return "\n".join(lines) + "\n" + body.rstrip("\n") + "\n"
+
+
+def _plan_cursor(items, data_dir):
+    """Cursor: rules → .cursor/rules/{id}.mdc (frontmattered); agents and
+    skills degrade to rules (always-apply / glob-attached); mcp →
+    .cursor/mcp.json; hooks → .cursor/hooks.json. Prompts: unsupported —
+    Cursor has no prompt/command concept."""
+    files = []
+
+    def emit(rel, content):
+        files.append({"path": rel, "emitter": "cursor", "content": content})
+
+    for i in items:
+        t, s, txt = i["type"], _slug(i), _content_text(i, data_dir)
+        if t == "rules":
+            emit(".cursor/rules/%s.mdc" % s, _mdc(i["name"], "", True, txt))
+        elif t == "agents":
+            emit(".cursor/rules/agent-%s.mdc" % s,
+                 _mdc(i["name"], "", True, "# %s\n\n%s" % (i["name"], txt)))
+        elif t == "skills":
+            emit(".cursor/rules/skill-%s.mdc" % s,
+                 _mdc(i["name"], "**", False, "# %s\n\n%s" % (i["name"], txt)))
+    mcp = [i for i in items if i["type"] == "mcp"]
+    if mcp:
+        emit(".cursor/mcp.json",
+             json.dumps({"mcpServers": _mcp_json(mcp, data_dir)}, indent=2))
+    hooks = [i for i in items if i["type"] == "hooks"]
+    if hooks:
+        by_event = {}
+        for i in hooks:
+            try:
+                h = json.loads(_content_text(i, data_dir) or "{}")
+            except ValueError:
+                h = {}
+            ev = _CURSOR_HOOK_EVENTS.get(h.get("event"), "beforeShellCommand")
+            by_event.setdefault(ev, []).append({"command": h.get("action", "")})
+        emit(".cursor/hooks.json",
+             json.dumps({"version": 1, "hooks": by_event}, indent=2))
+    return files
+
+
+def _plan_gemini(items, data_dir):
+    """Gemini CLI: rules → GEMINI.md (concatenated with section headers);
+    skills → .agents/skills/{id}/SKILL.md (frontmattered); mcp →
+    .gemini/settings.json under mcpServers; prompts degrade to
+    .gemini/commands/{id}.md. Agents and hooks: unsupported."""
+    files = []
+
+    def emit(rel, content):
+        files.append({"path": rel, "emitter": "gemini-cli", "content": content})
+
+    rules = [i for i in items if i["type"] == "rules"]
+    if rules:
+        sections = ["## %s\n\n%s\n" % (i["name"], _content_text(i, data_dir))
+                    for i in rules]
+        content = ""
+        for n, sec in enumerate(sections):
+            if n > 0:
+                content += "\n"
+            content += sec
+        emit("GEMINI.md", content)
+    for i in items:
+        t, s = i["type"], _slug(i)
+        if t == "skills":
+            emit(".agents/skills/%s/SKILL.md" % s,
+                 "---\nname: %s\ndescription: %s\n---\n\n%s"
+                 % (s, i["name"], _content_text(i, data_dir)))
+        elif t == "prompts":
+            emit(".gemini/commands/%s.md" % s,
+                 "# %s\n\n%s" % (i["name"], _content_text(i, data_dir)))
+    mcp = [i for i in items if i["type"] == "mcp"]
+    if mcp:
+        emit(".gemini/settings.json",
+             json.dumps({"mcpServers": _mcp_json(mcp, data_dir)}, indent=2))
+    return files
+
+
+# --- harness registry ---------------------------------------------------------
+# Every harness the workbench can emit to: the built-ins below, plus any
+# custom harnesses stored in doc["harnesses"] (backend/harnesses.py). A spec
+# carries identity, a capability manifest (what lands natively / degraded /
+# unsupported per canonical type), and the plan function.
+
+NATIVE, DEGRADED, UNSUPPORTED = "native", "degraded", "unsupported"
+
+
+def _caps(*rows):
+    """Capability manifest: (type, support, native path, notes) rows."""
+    return {t: {"support": s, "path": p, "notes": n} for t, s, p, n in rows}
+
+
+class EmitterSpec:
+    """One harness in the registry."""
+
+    __slots__ = ("id", "name", "kind", "capabilities", "plan", "config")
+
+    def __init__(self, hid, name, kind, capabilities, plan, config=None):
+        self.id = hid
+        self.name = name
+        self.kind = kind            # "builtin" | "custom"
+        self.capabilities = capabilities
+        self.plan = plan            # fn(items, data_dir) -> [file dicts]
+        self.config = config        # custom-harness file names, if any
+
+    def public(self):
+        out = {"id": self.id, "name": self.name, "kind": self.kind,
+               "capabilities": self.capabilities}
+        if self.config:
+            out["config"] = self.config
+        return out
+
+
+BUILTINS = {
+    "universal": EmitterSpec(
+        "universal", "Universal (AGENTS.md)", "builtin",
+        _caps(("rules", NATIVE, "AGENTS.md", "Rules section"),
+              ("prompts", NATIVE, "AGENTS.md", "Prompts section"),
+              ("skills", NATIVE, "skills/<id>.md", ""),
+              ("agents", DEGRADED, "skills/<id>.md",
+               "emitted as skill files"),
+              ("mcp", NATIVE, "mcp.json", ""),
+              ("hooks", DEGRADED, "skills/<id>.md",
+               "emitted as skill files")),
+        make_universal()),
+    "kiro": EmitterSpec(
+        "kiro", "Kiro", "builtin",
+        _caps(("rules", NATIVE, ".kiro/steering/<id>.md", ""),
+              ("prompts", NATIVE, ".kiro/prompts/<id>.md", ""),
+              ("skills", NATIVE, ".kiro/skills/<id>.md", ""),
+              ("agents", NATIVE, ".kiro/agents/<id>.md", ""),
+              ("mcp", NATIVE, ".kiro/mcp.json", ""),
+              ("hooks", NATIVE, ".kiro/hooks.json", "")),
+        _plan_kiro),
+    "claude-code": EmitterSpec(
+        "claude-code", "Claude Code", "builtin",
+        _caps(("rules", NATIVE, "CLAUDE.md", "Rules section"),
+              ("prompts", NATIVE, "CLAUDE.md", "Prompts section"),
+              ("skills", NATIVE, ".claude/skills/<id>/SKILL.md", ""),
+              ("agents", NATIVE, ".claude/agents/<id>.md", ""),
+              ("mcp", NATIVE, ".mcp.json", ""),
+              ("hooks", NATIVE, ".claude/settings.json", "")),
+        _plan_claude),
+    "opencode": EmitterSpec(
+        "opencode", "OpenCode", "builtin",
+        _caps(("rules", NATIVE, "AGENTS.md", "Rules section"),
+              ("prompts", NATIVE, "AGENTS.md", "Prompts section"),
+              ("skills", NATIVE, ".opencode/skills/<id>.md", ""),
+              ("agents", NATIVE, ".opencode/agents/<id>.md", ""),
+              ("mcp", NATIVE, "opencode.json", "mcp key"),
+              ("hooks", NATIVE, "opencode.json", "hooks key")),
+        _plan_opencode),
+    "codex": EmitterSpec(
+        "codex", "Codex", "builtin",
+        _caps(("rules", NATIVE, "AGENTS.md", "Rules section"),
+              ("prompts", NATIVE, "AGENTS.md", "Prompts section"),
+              ("skills", NATIVE, "codex/skills/<id>.md", ""),
+              ("agents", NATIVE, "codex/agents/<id>.md", ""),
+              ("mcp", NATIVE, "codex/mcp.json", ""),
+              ("hooks", UNSUPPORTED, "", "no hook concept")),
+        _plan_codex),
+    "roo": EmitterSpec(
+        "roo", "Roo", "builtin",
+        _caps(("rules", NATIVE, ".roo/rules/<id>.md", ""),
+              ("prompts", NATIVE, ".roo/rules/<id>.md", ""),
+              ("skills", NATIVE, ".roo/skills/<id>.md", ""),
+              ("agents", NATIVE, ".roo/agents/<id>.md", ""),
+              ("mcp", NATIVE, ".roo/mcp.json", ""),
+              ("hooks", UNSUPPORTED, "", "no hook concept")),
+        _plan_roo),
+    "cursor": EmitterSpec(
+        "cursor", "Cursor", "builtin",
+        _caps(("rules", NATIVE, ".cursor/rules/<id>.mdc", ""),
+              ("prompts", UNSUPPORTED, "",
+               "Cursor has no prompt/command concept"),
+              ("skills", DEGRADED, ".cursor/rules/skill-<id>.mdc",
+               "emitted as a glob-attached rule"),
+              ("agents", DEGRADED, ".cursor/rules/agent-<id>.mdc",
+               "emitted as an always-apply rule"),
+              ("mcp", NATIVE, ".cursor/mcp.json", ""),
+              ("hooks", NATIVE, ".cursor/hooks.json", "")),
+        _plan_cursor),
+    "gemini-cli": EmitterSpec(
+        "gemini-cli", "Gemini CLI", "builtin",
+        _caps(("rules", NATIVE, "GEMINI.md", "section per rule"),
+              ("prompts", DEGRADED, ".gemini/commands/<id>.md",
+               "emitted as custom commands"),
+              ("skills", NATIVE, ".agents/skills/<id>/SKILL.md", ""),
+              ("agents", UNSUPPORTED, "", "no agent concept"),
+              ("mcp", NATIVE, ".gemini/settings.json", "mcpServers key"),
+              ("hooks", UNSUPPORTED, "", "no hook concept")),
+        _plan_gemini),
+}
+
+
+def custom_spec(rec):
+    """A user-defined harness: the universal plan shape at the harness's
+    own file names — form entry, zero code."""
+    rules_file = rec.get("rules_file") or (
+        "%s.md" % rec["id"].replace(".", "-").upper())
+    skills_dir = rec.get("skills_dir") or ".agents/skills"
+    mcp_file = rec.get("mcp_file") or "mcp.json"
+    return EmitterSpec(
+        rec["id"], rec.get("name") or rec["id"], "custom",
+        _caps(("rules", NATIVE, rules_file, "section"),
+              ("prompts", NATIVE, rules_file, "section"),
+              ("skills", NATIVE, "%s/<id>.md" % skills_dir, ""),
+              ("agents", DEGRADED, "%s/<id>.md" % skills_dir,
+               "emitted as skill files"),
+              ("mcp", NATIVE, mcp_file, ""),
+              ("hooks", DEGRADED, "%s/<id>.md" % skills_dir,
+               "emitted as skill files")),
+        make_universal(rules_file, skills_dir, mcp_file,
+                       emitter_id=rec["id"]),
+        config={"rules_file": rules_file, "skills_dir": skills_dir,
+                "mcp_file": mcp_file})
+
+
+def specs_for(doc):
+    """The effective harness registry: built-ins + the store's custom
+    harnesses. Custom ids may not shadow a built-in (harnesses.py refuses)."""
+    out = dict(BUILTINS)
+    for rec in (doc.get("harnesses") or {}).values():
+        out[rec["id"]] = custom_spec(rec)
+    return out
+
+
+def list_harnesses(doc):
+    """Public registry view — what GET /harnesses returns."""
+    return [s.public() for s in specs_for(doc).values()]
 
 
 def _for_harness(items, harness):
@@ -253,11 +509,12 @@ def generate_preview(store, data_dir, project, harnesses=None):
         raise ValueError("no such loadout: %s" % proj["loadout"].get("ref"))
     items = library.resolve_loadout(doc, lo)
     targets = harnesses or proj.get("harnesses") or ["universal"]
+    specs = specs_for(doc)
     plan = []
     for h in targets:
-        if h not in EMITTERS:
+        if h not in specs:
             raise ValueError("unknown harness: %s" % h)
-        plan.extend(EMITTERS[h](_for_harness(items, h), data_dir))
+        plan.extend(specs[h].plan(_for_harness(items, h), data_dir))
     return {"project": project, "loadout": lo["id"],
             "harnesses": targets, "items": len(items), "files": plan}
 

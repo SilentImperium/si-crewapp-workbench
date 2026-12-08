@@ -23,6 +23,7 @@ DEFAULT_DOC = {
     "projects": {},
     "workflow_runs": {},
     "library": {"items": {}, "loadouts": {}},
+    "harnesses": {},              # custom harnesses (workbench config, not library)
     "chat": {"messages": []},   # foreman conversation (OpenAI message shape)
     "oauth": {},
 }

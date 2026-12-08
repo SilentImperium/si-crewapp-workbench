@@ -1,0 +1,27 @@
+[
+  {
+    "path": "CLAUDE.md",
+    "emitter": "claude-code",
+    "content": "# CLAUDE.md\n\n## Rules\n### Style\n\nFollow the style guide.\n\n## Prompts\n### Review\n\nReview the diff carefully.\n"
+  },
+  {
+    "path": ".claude/skills/k8s/SKILL.md",
+    "emitter": "claude-code",
+    "content": "Triage k8s issues step by step."
+  },
+  {
+    "path": ".claude/agents/ops.md",
+    "emitter": "claude-code",
+    "content": "You are the ops agent."
+  },
+  {
+    "path": ".mcp.json",
+    "emitter": "claude-code",
+    "content": "{\n  \"mcpServers\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  }\n}"
+  },
+  {
+    "path": ".claude/settings.json",
+    "emitter": "claude-code",
+    "content": "{\n  \"hooks\": [\n    {\n      \"event\": \"postToolUse\",\n      \"matcher\": \"*\",\n      \"action\": \"echo saved\"\n    }\n  ]\n}"
+  }
+]

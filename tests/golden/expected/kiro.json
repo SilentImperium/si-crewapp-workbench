@@ -1,0 +1,32 @@
+[
+  {
+    "path": ".kiro/steering/style.md",
+    "emitter": "kiro",
+    "content": "Follow the style guide."
+  },
+  {
+    "path": ".kiro/prompts/review.md",
+    "emitter": "kiro",
+    "content": "Review the diff carefully."
+  },
+  {
+    "path": ".kiro/skills/k8s.md",
+    "emitter": "kiro",
+    "content": "Triage k8s issues step by step."
+  },
+  {
+    "path": ".kiro/agents/ops.md",
+    "emitter": "kiro",
+    "content": "You are the ops agent."
+  },
+  {
+    "path": ".kiro/mcp.json",
+    "emitter": "kiro",
+    "content": "{\n  \"mcpServers\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  }\n}"
+  },
+  {
+    "path": ".kiro/hooks.json",
+    "emitter": "kiro",
+    "content": "[\n  {\n    \"event\": \"postToolUse\",\n    \"matcher\": \"*\",\n    \"action\": \"echo saved\"\n  }\n]"
+  }
+]

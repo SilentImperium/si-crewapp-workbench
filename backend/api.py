@@ -18,6 +18,7 @@ import github
 import library
 import libraryrepo
 import emitters
+import harnesses
 import workflow
 import foreman
 from store import Store
@@ -52,6 +53,9 @@ def init(data_dir):
         # execution lives in Kiro Crew / Issue Radar). Drop its remnants
         # from old stores — orphaned keys are harmless but confusing.
         doc.pop("beads", None)
+        # harness-registry migration: custom harnesses live in the store
+        if not isinstance(doc.get("harnesses"), dict):
+            doc["harnesses"] = {}
         settings = doc.get("settings") or {}
         for key in ("ledger", "bridge", "gateway"):
             settings.pop(key, None)
@@ -98,6 +102,20 @@ def _device_hint(err):
                 "Device Flow → check 'Enable Device Flow' → Save, then "
                 "try again")
     return None
+
+
+def _check_harness_ids(store, ids):
+    """Every harness id a project selects must exist in the registry
+    (built-ins + custom harnesses) — fail fast at create/update, never at
+    generation time."""
+    if not ids:
+        return
+    known = emitters.specs_for(store.load())
+    bad = [h for h in ids if h not in known]
+    if bad:
+        raise ValueError("unknown harness(es): %s — see GET /harnesses "
+                         "(built-ins + your custom harnesses)"
+                         % ", ".join(str(b) for b in bad))
 
 
 def _install_token(tok):
@@ -237,6 +255,7 @@ def _route(method, path, body=None):
         return 200, list(_STORE.load()["projects"].values())
     if p == "/projects" and m == "POST":
         try:
+            _check_harness_ids(_STORE, (body or {}).get("harnesses"))
             return 201, projects.create_project(_STORE, body or {})
         except ValueError as e:
             return 400, {"error": str(e)}
@@ -299,6 +318,7 @@ def _route(method, path, body=None):
     if p.startswith("/projects/") and p.endswith("/update") and m == "POST":
         pid = p[len("/projects/"):-len("/update")]
         try:
+            _check_harness_ids(_STORE, (body or {}).get("harnesses"))
             return 200, projects.update_project(_STORE, pid, body or {})
         except KeyError:
             return 404, {"error": "no such project: %s" % pid}
@@ -699,6 +719,40 @@ def _route(method, path, body=None):
                 return 400, {"error": str(e)}
             libraryrepo.sync(_STORE, _DATA_DIR, "update loadout %s" % lid)
             return 200, lo
+
+    # --- harness registry: built-ins + custom harnesses ----------------------
+    # Custom harnesses use the universal plan shape at their own file names
+    # (form entry, zero code). They live in the store, not the library.
+    if p == "/harnesses" and m == "GET":
+        return 200, emitters.list_harnesses(_STORE.load())
+    if p == "/harnesses" and m == "POST":
+        try:
+            rec = harnesses.add_harness(_STORE, body or {})
+        except (ValueError, KeyError) as e:
+            return 400, {"error": str(e)}
+        return 201, rec
+    if p.startswith("/harnesses/"):
+        hid = p[len("/harnesses/"):]
+        doc = _STORE.load()
+        if hid not in (doc.get("harnesses") or {}):
+            if hid in emitters.BUILTINS:
+                return 400, {"error": "'%s' is a built-in harness — it "
+                                      "can't be edited or deleted" % hid}
+            return 404, {"error": "no such harness: %s" % hid}
+        if m == "GET":
+            return 200, doc["harnesses"][hid]
+        if m == "POST":
+            try:
+                rec = harnesses.edit_harness(_STORE, hid, body or {})
+            except (ValueError, KeyError) as e:
+                return 400, {"error": str(e)}
+            return 200, rec
+        if m == "DELETE":
+            try:
+                out = harnesses.delete_harness(_STORE, hid)
+            except (ValueError, KeyError) as e:
+                return 400, {"error": str(e)}
+            return 200, out
 
     # --- generation (WS2) ------------------------------------------------------
     if p == "/generate/preview" and m == "POST":

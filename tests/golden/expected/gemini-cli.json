@@ -1,0 +1,22 @@
+[
+  {
+    "path": "GEMINI.md",
+    "emitter": "gemini-cli",
+    "content": "## Style\n\nFollow the style guide.\n"
+  },
+  {
+    "path": ".gemini/commands/review.md",
+    "emitter": "gemini-cli",
+    "content": "# Review\n\nReview the diff carefully."
+  },
+  {
+    "path": ".agents/skills/k8s/SKILL.md",
+    "emitter": "gemini-cli",
+    "content": "---\nname: k8s\ndescription: K8s Triage\n---\n\nTriage k8s issues step by step."
+  },
+  {
+    "path": ".gemini/settings.json",
+    "emitter": "gemini-cli",
+    "content": "{\n  \"mcpServers\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  }\n}"
+  }
+]

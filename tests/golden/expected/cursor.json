@@ -1,0 +1,32 @@
+[
+  {
+    "path": ".cursor/rules/style.mdc",
+    "emitter": "cursor",
+    "content": "---\ndescription: \"Style\"\nglobs: \"\"\nalwaysApply: true\n---\nFollow the style guide.\n"
+  },
+  {
+    "path": ".cursor/rules/skill-k8s.mdc",
+    "emitter": "cursor",
+    "content": "---\ndescription: \"K8s Triage\"\nglobs: \"**\"\nalwaysApply: false\n---\n# K8s Triage\n\nTriage k8s issues step by step.\n"
+  },
+  {
+    "path": ".cursor/rules/agent-ops.mdc",
+    "emitter": "cursor",
+    "content": "---\ndescription: \"Ops\"\nglobs: \"\"\nalwaysApply: true\n---\n# Ops\n\nYou are the ops agent.\n"
+  },
+  {
+    "path": ".cursor/rules/cursor-only.mdc",
+    "emitter": "cursor",
+    "content": "---\ndescription: \"Cursor Only\"\nglobs: \"\"\nalwaysApply: true\n---\nOnly for cursor.\n"
+  },
+  {
+    "path": ".cursor/mcp.json",
+    "emitter": "cursor",
+    "content": "{\n  \"mcpServers\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  }\n}"
+  },
+  {
+    "path": ".cursor/hooks.json",
+    "emitter": "cursor",
+    "content": "{\n  \"version\": 1,\n  \"hooks\": {\n    \"afterShellCommand\": [\n      {\n        \"command\": \"echo saved\"\n      }\n    ]\n  }\n}"
+  }
+]

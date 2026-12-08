@@ -1,0 +1,22 @@
+[
+  {
+    "path": "AGENTS.md",
+    "emitter": "codex",
+    "content": "# AGENTS.md\n\n## Style\n\nFollow the style guide.\n\n## Review\n\nReview the diff carefully.\n"
+  },
+  {
+    "path": "codex/skills/k8s.md",
+    "emitter": "codex",
+    "content": "Triage k8s issues step by step."
+  },
+  {
+    "path": "codex/agents/ops.md",
+    "emitter": "codex",
+    "content": "You are the ops agent."
+  },
+  {
+    "path": "codex/mcp.json",
+    "emitter": "codex",
+    "content": "{\n  \"mcpServers\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  }\n}"
+  }
+]

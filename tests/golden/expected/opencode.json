@@ -1,0 +1,22 @@
+[
+  {
+    "path": "AGENTS.md",
+    "emitter": "opencode",
+    "content": "# AGENTS.md\n\n## Style\n\nFollow the style guide.\n\n## Review\n\nReview the diff carefully.\n"
+  },
+  {
+    "path": ".opencode/skills/k8s.md",
+    "emitter": "opencode",
+    "content": "Triage k8s issues step by step."
+  },
+  {
+    "path": ".opencode/agents/ops.md",
+    "emitter": "opencode",
+    "content": "You are the ops agent."
+  },
+  {
+    "path": "opencode.json",
+    "emitter": "opencode",
+    "content": "{\n  \"mcp\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  },\n  \"hooks\": {\n    \"hooks.save\": {\n      \"event\": \"postToolUse\",\n      \"matcher\": \"*\",\n      \"action\": \"echo saved\"\n    }\n  }\n}"
+  }
+]

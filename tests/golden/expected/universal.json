@@ -1,0 +1,27 @@
+[
+  {
+    "path": "AGENTS.md",
+    "emitter": "universal",
+    "content": "# AGENTS.md\n\n## Rules\n### Style\n\nFollow the style guide.\n\n\n## Prompts\n### Review\n\nReview the diff carefully.\n\n\n## Skills (index)\n- `skills.k8s` \u2014 K8s Triage \u2192 `skills/k8s.md`\n\n## Agents (index)\n- `agents.ops` \u2014 Ops \u2192 `skills/ops.md`\n"
+  },
+  {
+    "path": "skills/k8s.md",
+    "emitter": "universal",
+    "content": "Triage k8s issues step by step."
+  },
+  {
+    "path": "skills/ops.md",
+    "emitter": "universal",
+    "content": "You are the ops agent."
+  },
+  {
+    "path": "skills/save.md",
+    "emitter": "universal",
+    "content": "{\"event\": \"postToolUse\", \"matcher\": \"*\", \"action\": \"echo saved\"}"
+  },
+  {
+    "path": "mcp.json",
+    "emitter": "universal",
+    "content": "{\n  \"mcpServers\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  }\n}"
+  }
+]

@@ -24,6 +24,8 @@ HARNESS_MARKERS = {
     "opencode": (".opencode", "opencode.json"),
     "codex": (".codex",),
     "roo": (".roo", "roo.json"),
+    "cursor": (".cursor", ".cursorrules"),
+    "gemini-cli": ("GEMINI.md", ".gemini"),
     "universal": ("AGENTS.md",),
 }
 

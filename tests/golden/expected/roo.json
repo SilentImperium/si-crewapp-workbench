@@ -1,0 +1,27 @@
+[
+  {
+    "path": ".roo/rules/style.md",
+    "emitter": "roo",
+    "content": "Follow the style guide."
+  },
+  {
+    "path": ".roo/rules/review.md",
+    "emitter": "roo",
+    "content": "Review the diff carefully."
+  },
+  {
+    "path": ".roo/skills/k8s.md",
+    "emitter": "roo",
+    "content": "Triage k8s issues step by step."
+  },
+  {
+    "path": ".roo/agents/ops.md",
+    "emitter": "roo",
+    "content": "You are the ops agent."
+  },
+  {
+    "path": ".roo/mcp.json",
+    "emitter": "roo",
+    "content": "{\n  \"mcpServers\": {\n    \"files\": {\n      \"command\": \"mcp-files\",\n      \"args\": [\n        \"--stdio\"\n      ]\n    }\n  }\n}"
+  }
+]
