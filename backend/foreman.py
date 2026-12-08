@@ -37,7 +37,8 @@ The workbench tracks:
   provisioning step; dependency chips reflect live state.
 - a component library with loadouts, and harness config generation from it
 - a harness registry: built-ins (universal, kiro, claude-code, opencode,
-  codex, roo, cursor, gemini-cli) are fixed; custom harnesses are CRUD-able
+  codex, roo, cursor, gemini-cli, cline) are fixed; custom harnesses are
+  CRUD-able
   (universal plan shape at the harness's own file names)
 - resumable workflow runs
 

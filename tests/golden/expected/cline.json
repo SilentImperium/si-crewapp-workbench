@@ -1,0 +1,22 @@
+[
+  {
+    "path": ".clinerules/style.md",
+    "emitter": "cline",
+    "content": "Follow the style guide."
+  },
+  {
+    "path": ".clinerules/workflows/review.md",
+    "emitter": "cline",
+    "content": "# Review\n\nReview the diff carefully."
+  },
+  {
+    "path": ".cline/skills/k8s/SKILL.md",
+    "emitter": "cline",
+    "content": "---\nname: k8s\ndescription: K8s Triage\n---\n\nTriage k8s issues step by step."
+  },
+  {
+    "path": ".clinerules/agent-ops.md",
+    "emitter": "cline",
+    "content": "# Ops\n\nYou are the ops agent."
+  }
+]

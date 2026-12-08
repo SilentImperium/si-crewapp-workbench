@@ -334,6 +334,37 @@ def _plan_gemini(items, data_dir):
     return files
 
 
+def _plan_cline(items, data_dir):
+    """Cline: rules → .clinerules/{id}.md (one file per rule — Cline
+    reads every .md under .clinerules/); skills →
+    .cline/skills/{id}/SKILL.md (the Anthropic skill shape, frontmatter
+    name + description); prompts DEGRADE to .clinerules/workflows/{id}.md
+    (Cline custom workflows); agents DEGRADE to .clinerules/agent-{id}.md
+    (no per-project agent concept — emitted as a rule). mcp →
+    UNSUPPORTED: Cline's MCP settings are global (~/.cline/mcp_settings.json),
+    not per-project; hooks → UNSUPPORTED (no hook concept)."""
+    files = []
+
+    def emit(rel, content):
+        files.append({"path": rel, "emitter": "cline", "content": content})
+
+    for i in items:
+        t, s, txt = i["type"], _slug(i), _content_text(i, data_dir)
+        if t == "rules":
+            emit(".clinerules/%s.md" % s, txt)
+        elif t == "skills":
+            emit(".cline/skills/%s/SKILL.md" % s,
+                 "---\nname: %s\ndescription: %s\n---\n\n%s"
+                 % (s, i["name"], txt))
+        elif t == "prompts":
+            emit(".clinerules/workflows/%s.md" % s,
+                 "# %s\n\n%s" % (i["name"], txt))
+        elif t == "agents":
+            emit(".clinerules/agent-%s.md" % s,
+                 "# %s\n\n%s" % (i["name"], txt))
+    return files
+
+
 # --- harness registry ---------------------------------------------------------
 # Every harness the workbench can emit to: the built-ins below, plus any
 # custom harnesses stored in doc["harnesses"] (backend/harnesses.py). A spec
@@ -448,6 +479,18 @@ BUILTINS = {
               ("mcp", NATIVE, ".gemini/settings.json", "mcpServers key"),
               ("hooks", UNSUPPORTED, "", "no hook concept")),
         _plan_gemini),
+    "cline": EmitterSpec(
+        "cline", "Cline", "builtin",
+        _caps(("rules", NATIVE, ".clinerules/<id>.md", "one file per rule"),
+              ("prompts", DEGRADED, ".clinerules/workflows/<id>.md",
+               "emitted as Cline workflows"),
+              ("skills", NATIVE, ".cline/skills/<id>/SKILL.md", ""),
+              ("agents", DEGRADED, ".clinerules/agent-<id>.md",
+               "no agent concept — emitted as a rule"),
+              ("mcp", UNSUPPORTED, "",
+               "MCP settings are global (~/.cline/mcp_settings.json)"),
+              ("hooks", UNSUPPORTED, "", "no hook concept")),
+        _plan_cline),
 }
 
 

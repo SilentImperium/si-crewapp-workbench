@@ -240,8 +240,8 @@ hardcoded list in the UI or an agent. Two kinds share one shape:
 }
 ```
 
-- **Built-ins (fixed, 8):** `universal`, `kiro`, `claude-code`,
-  `opencode`, `codex`, `roo`, `cursor`, `gemini-cli`. Their specs live in
+- **Built-ins (fixed, 9):** `universal`, `kiro`, `claude-code`,
+  `opencode`, `codex`, `roo`, `cursor`, `gemini-cli`, `cline`. Their specs live in
   `backend/emitters.py` (`BUILTINS`); built-in ids may **never** be
   shadowed by a custom harness, and built-ins can't be edited or deleted
   (the routes refuse with 400).

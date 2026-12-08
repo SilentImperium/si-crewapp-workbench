@@ -87,7 +87,8 @@ check("harness.list: ok", not err, json.dumps(payload)[:120])
 ids = [s.get("id") for s in payload] if not err else []
 check("harness.list: built-ins present",
       all(h in ids for h in ("universal", "kiro", "claude-code", "opencode",
-                             "codex", "roo", "cursor", "gemini-cli")))
+                             "codex", "roo", "cursor", "gemini-cli",
+                             "cline")))
 
 err, payload = call("harness.add", {"name": "Mcp Tool"})
 check("harness.add: ok, id derived", not err and payload.get("id") == "mcp-tool",

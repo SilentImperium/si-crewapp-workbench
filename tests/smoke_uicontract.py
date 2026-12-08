@@ -131,7 +131,7 @@ check("harness registry: 200 array", st == 200 and isinstance(specs, list),
       str(st))
 ids = [s.get("id") for s in (specs if isinstance(specs, list) else [])]
 for need in ("universal", "kiro", "claude-code", "opencode", "codex",
-             "roo", "cursor", "gemini-cli"):
+             "roo", "cursor", "gemini-cli", "cline"):
     check("registry has builtin %s" % need, need in ids)
 check("registry entries carry name + kind + capabilities",
       all(s.get("name") and s.get("kind") and s.get("capabilities")

@@ -27,6 +27,7 @@ HARNESS_MARKERS = {
     "roo": (".roo", "roo.json"),
     "cursor": (".cursor", ".cursorrules"),
     "gemini-cli": ("GEMINI.md", ".gemini"),
+    "cline": (".clinerules",),
     "universal": ("AGENTS.md",),
 }
 
