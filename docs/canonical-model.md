@@ -154,13 +154,20 @@ old snapshots are gone.
     setup. **Only offered when the project is NOT Issue Radar-connected**
     (the two orchestration models are mutually exclusive); radar-off-
     tolerant if `gt`/`br` are absent.
-- `code-repo` pipeline: `git-baseline` → `radar-onboard` → `provisioning`
-  (config-emit; executes in WS2, so its v1 status stays `needs-run` with a
-  note).
+- `code-repo` pipeline: `git-baseline` → `radar-onboard` → `provisioning`.
+  The `provisioning` step executes the configured approach (above); a
+  `null` provisioning reports an honest `needs-run` note — never a fake
+  success. Disabling the step lets setup finish without provisioning.
+  `GET /projects/{id}/provision` returns the configured approach + its
+  live status (approach, status, note, and the meta summary when one
+  exists).
 - **Live verification, not stored flags:** `git-baseline` is re-checked
-  against GitHub on every view, and `radar-onboard` is re-checked against
-  Issue Radar's registry file on every view (see contracts.md §2). A
-  stored "done" can never go stale green.
+  against GitHub on every view, `radar-onboard` is re-checked against
+  Issue Radar's registry file on every view (see contracts.md §2), and
+  `provisioning` is re-checked against the project folder — hash-based
+  drift detection via `.si-workbench-meta.json` (config-emit) or the
+  deployed-file fingerprints (aidlc), plus the live radar gate for
+  gas-town. A stored "done" can never go stale green.
 - **Legacy marker:** `.si-workbench.json` in the project folder was written
   by the old radar-onboard step; nothing writes it anymore. Import
   detection still reports its presence for old projects, nothing acts on it.
@@ -179,6 +186,11 @@ Derived view, not stored extra: `GET /projects/{id}/state` returns
   (enabled), **amber otherwise — never red** (Radar-off-tolerant: the
   workbench does not own Issue Radar, contracts.md §2).
 - `harnesses`: green when any harness marker is detected, amber otherwise.
+
+The `steps` in the same view are live-verified too (git-baseline against
+GitHub, radar-onboard against Issue Radar's registry, provisioning against
+the project folder + the live radar gate) — a stored status is never shown
+as-is.
 
 ## 5. Generation
 

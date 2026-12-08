@@ -18,7 +18,10 @@ and [`docs/contracts.md`](docs/contracts.md) for external contracts.
 | `backend/github.py` | GitHub API helpers: identity, repo ensure/state, token file |
 | `backend/library.py` | 6 item types, loadouts, locked filters, seed (WS2) |
 | `backend/libraryrepo.py` | the library as a created project: git repo, commit + push versioning |
-| `backend/emitters.py` | kiro/claude-code/opencode/codex/roo/universal emitters + preview/run (WS2) |
+| `backend/harnesses.py` | custom harness CRUD (workbench config, not library; built-in ids unshadowable) |
+| `backend/emitters.py` | harness registry (built-ins + custom), per-harness emitters, plan/preview/run |
+| `backend/provision.py` | optional per-project provisioning: config-emit / aidlc / gas-town + live drift detection |
+| `backend/foreman.py` | chat-driven operator: tool-calling loop over the route table |
 | `backend/mcp.py` | Foreman MCP: hand-rolled JSON-RPC 2.0 over NDJSON stdio (WS3) |
 | `backend/workflow.py` | durable DAG engine: trigger/llm/http/code/logic/human-approve (WS4) |
 

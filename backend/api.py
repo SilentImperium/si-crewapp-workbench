@@ -19,6 +19,7 @@ import library
 import libraryrepo
 import emitters
 import harnesses
+import provision
 import workflow
 import foreman
 from store import Store
@@ -275,6 +276,8 @@ def _route(method, path, body=None):
         st = projects.project_state(proj)
         projects.verify_git_baseline_step(st["steps"], _STORE, proj)
         projects.verify_radar_step(st["steps"], proj)
+        projects.verify_provisioning_step(st["steps"], _STORE, proj,
+                                          _DATA_DIR)
         return 200, st
     if p.startswith("/projects/") and p.endswith("/setup"):
         pid = p[len("/projects/"):-len("/setup")]
@@ -284,12 +287,13 @@ def _route(method, path, body=None):
         out = [dict(s) for s in proj["steps"]]
         projects.verify_git_baseline_step(out, _STORE, proj)
         projects.verify_radar_step(out, proj)
+        projects.verify_provisioning_step(out, _STORE, proj, _DATA_DIR)
         return 200, out
     if p.startswith("/projects/") and p.endswith("/setup/run") and m == "POST":
         pid = p[len("/projects/"):-len("/setup/run")]
         step = (body or {}).get("step")
         try:
-            return 200, projects.run_step(_STORE, pid, step)
+            return 200, projects.run_step(_STORE, pid, step, _DATA_DIR)
         except ValueError as e:
             return 404, {"error": str(e)}
     if p.startswith("/projects/") and p.endswith("/setup/enable") and m == "POST":
@@ -315,6 +319,17 @@ def _route(method, path, body=None):
             return 200, _STORE.save(mut)
         except ValueError as e:
             return 404, {"error": str(e)}
+    if p.startswith("/projects/") and p.endswith("/provision") and m == "GET":
+        # the provisioning detail view: configured approach + live status
+        pid = p[len("/projects/"):-len("/provision")]
+        proj = _STORE.load()["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        repo = proj.get("repo") or {}
+        connected = (projects._radar_check(repo.get("owner"),
+                                           repo.get("repo"))[0] == "done")
+        return 200, provision.status_detail(_STORE.load(), proj, _DATA_DIR,
+                                            connected)
     if p.startswith("/projects/") and p.endswith("/update") and m == "POST":
         pid = p[len("/projects/"):-len("/update")]
         try:

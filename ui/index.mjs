@@ -831,9 +831,9 @@ function doneSteps(p) {
 }
 
 // "Setup complete" = every ENABLED step is done. A disabled step is an
-// explicit skip (e.g. the WS2 provisioning placeholder) and must not hold
-// the project hostage forever. A project with no enabled steps is never
-// "complete" — nothing is actually set up.
+// explicit skip (e.g. an unprovisioned project disabling its provisioning
+// step) and must not hold the project hostage forever. A project with no
+// enabled steps is never "complete" — nothing is actually set up.
 function setupComplete(p) {
   const enabled = p.steps.filter((s) => s.enabled !== false);
   return enabled.length > 0 && enabled.every((s) => s.status === "done");
@@ -1143,8 +1143,8 @@ function pipelineView(steps, pid) {
         { method: "POST", body: { step: s.id } });
       render();
       // Banner the REAL outcome, not just the HTTP status: a step that
-      // didn't reach "done" (e.g. the WS2 provisioning placeholder) must
-      // never masquerade as a green success.
+      // didn't reach "done" (e.g. an unconfigured provisioning approach)
+      // must never masquerade as a green success.
       const results = out || [];
       const failed = results.filter((r) => r.status === "failed");
       if (failed.length) {

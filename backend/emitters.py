@@ -496,14 +496,12 @@ def _for_harness(items, harness):
             if not i.get("harnesses") or harness in i["harnesses"]]
 
 
-def generate_preview(store, data_dir, project, harnesses=None):
-    """loadout + target harnesses → file plan (exactly what lands where).
+def plan_for(doc, proj, data_dir, harnesses=None):
+    """Doc-based plan core: loadout + target harnesses → file plan.
     Targets default to the project's own ``harnesses`` selection — the
-    project is the first-class citizen; an explicit argument overrides."""
-    doc = store.load()
-    proj = doc["projects"].get(project)
-    if not proj:
-        raise ValueError("no such project: %s" % project)
+    project is the first-class citizen; an explicit argument overrides.
+    Pure over ``doc`` (never touches the store): safe to call inside a
+    ``store.save`` mutate."""
     lo = doc["library"]["loadouts"].get(proj["loadout"].get("ref", "core"))
     if not lo:
         raise ValueError("no such loadout: %s" % proj["loadout"].get("ref"))
@@ -515,8 +513,19 @@ def generate_preview(store, data_dir, project, harnesses=None):
         if h not in specs:
             raise ValueError("unknown harness: %s" % h)
         plan.extend(specs[h].plan(_for_harness(items, h), data_dir))
-    return {"project": project, "loadout": lo["id"],
+    return {"project": proj["id"], "loadout": lo["id"],
             "harnesses": targets, "items": len(items), "files": plan}
+
+
+def generate_preview(store, data_dir, project, harnesses=None):
+    """loadout + target harnesses → file plan (exactly what lands where).
+    Targets default to the project's own ``harnesses`` selection — the
+    project is the first-class citizen; an explicit argument overrides."""
+    doc = store.load()
+    proj = doc["projects"].get(project)
+    if not proj:
+        raise ValueError("no such project: %s" % project)
+    return plan_for(doc, proj, data_dir, harnesses)
 
 
 def generate_run(store, data_dir, project, harnesses=None):
