@@ -67,6 +67,15 @@ def init(data_dir):
                     s["name"] = next(nm for sid, nm in projects.CODE_REPO_STEPS
                                      if sid == "radar-onboard")
             proj["steps"] = steps
+            # project-contract migration: the dead loadout profile is gone
+            # and every project now carries its harness selection + the
+            # optional provisioning block (canonical-model §3)
+            lo = proj.get("loadout")
+            if isinstance(lo, dict):
+                lo.pop("profile", None)
+            proj["harnesses"] = projects._clean_harnesses(
+                proj.get("harnesses"))
+            proj.setdefault("provisioning", None)
     _STORE.save(mut)
 
 

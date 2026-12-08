@@ -1,10 +1,15 @@
-"""Emitter core (WS2): loadout + target harnesses → native config files.
+"""Emitter core: loadout + target harnesses → native config files.
 
-The emitter set stays deliberately small (PLAN §5): the harnesses in active
-use plus a *universal* emitter for the converging AGENTS.md + skills-dir
-pattern — a new tool following that pattern costs one config line, zero new
-code. Paths are best-effort per-harness conventions, locked by the golden
-tests (tests/golden/).
+The emitter set stays deliberately small: the harnesses in active use plus a
+*universal* emitter for the converging AGENTS.md + skills-dir pattern — a
+new tool following that pattern costs one config line, zero new code. Paths
+are best-effort per-harness conventions; the golden tests (tests/golden/)
+lock them down.
+
+Item targeting (canonical-model §2.1): an item may carry an optional
+``harnesses`` list. Empty/absent = emitted to every target ("default: all");
+non-empty = emitted only to the harnesses it names. The filter is applied
+here, once, per target — emitters never see items they should not emit.
 """
 import json
 import os
@@ -227,8 +232,18 @@ EMITTERS = {
 }
 
 
+def _for_harness(items, harness):
+    """Item targeting filter (canonical-model §2.1): an item with a
+    non-empty ``harnesses`` list only goes to the harnesses it names;
+    absent/empty means 'all harnesses'."""
+    return [i for i in items
+            if not i.get("harnesses") or harness in i["harnesses"]]
+
+
 def generate_preview(store, data_dir, project, harnesses=None):
-    """loadout + target harnesses → file plan (exactly what lands where)."""
+    """loadout + target harnesses → file plan (exactly what lands where).
+    Targets default to the project's own ``harnesses`` selection — the
+    project is the first-class citizen; an explicit argument overrides."""
     doc = store.load()
     proj = doc["projects"].get(project)
     if not proj:
@@ -237,12 +252,12 @@ def generate_preview(store, data_dir, project, harnesses=None):
     if not lo:
         raise ValueError("no such loadout: %s" % proj["loadout"].get("ref"))
     items = library.resolve_loadout(doc, lo)
-    targets = harnesses or ["universal"]
+    targets = harnesses or proj.get("harnesses") or ["universal"]
     plan = []
     for h in targets:
         if h not in EMITTERS:
             raise ValueError("unknown harness: %s" % h)
-        plan.extend(EMITTERS[h](items, data_dir))
+        plan.extend(EMITTERS[h](_for_harness(items, h), data_dir))
     return {"project": project, "loadout": lo["id"],
             "harnesses": targets, "items": len(items), "files": plan}
 

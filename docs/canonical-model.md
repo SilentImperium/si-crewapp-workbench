@@ -54,6 +54,10 @@ library is versioned by git now (§2.3).
 - `mcp` items carry their server config (command/args or http url + auth)
   inside `content` (inline JSON) so emitters can place it natively.
 - `hooks` items carry `{ event, matcher, action }` in `content`.
+- `harnesses` (optional): the item's target hint. Absent or empty = the
+  item goes to **every** harness ("default: all"); a non-empty list = the
+  item is emitted only to the harnesses it names. The filter is applied
+  per target in the emitters, never inside a loadout — items stay global.
 
 ### 2.2 Loadout
 
@@ -78,7 +82,8 @@ library is versioned by git now (§2.3).
 by `id` (exact), or `type` (+ optional `tag` — item must carry the tag).
 Excludes always win. Empty `includes` = empty loadout (not "everything").
 
-A project references a loadout by `{ "ref": "<loadout id>", "profile": "default" }`.
+A project references a loadout by `{ "ref": "<loadout id>" }` — reference
+only; the dead `profile` field is gone.
 
 ### 2.3 Library repo (git versioning)
 
@@ -121,7 +126,9 @@ old snapshots are gone.
   "radar":  { "crew": "crew-a", "registered": false },  // pointers only;
                                                          // connection is verified
                                                          // live against Issue Radar
-  "loadout": { "ref": "loadout.core", "profile": "default" },
+  "loadout": { "ref": "loadout.core" },
+  "harnesses": ["universal"],         // target harnesses (project-picked)
+  "provisioning": null,               // optional: { approach, …per-approach config }
   "steps":  [
     { "id": "git-baseline",  "name": "…", "enabled": true,
       "status": "done", "last_run": "…", "note": null }
@@ -131,6 +138,22 @@ old snapshots are gone.
 ```
 
 - `steps.status` ∈ `needs-run | done | failed | disabled`.
+- `harnesses`: the project's target harnesses — what generation emits to
+  by default. Validated against the harness registry (built-ins + custom).
+- `provisioning`: an **optional per-project configuration**. `null` =
+  unprovisioned (the default). Otherwise `{ "approach": …, …per-approach
+  config }` with approach ∈ `config-emit | aidlc | gas-town`; the approach
+  may be changed at any time. Per-approach config:
+  - `config-emit`: `{ "approach": "config-emit" }` — emit harness config
+    files into the project folder (meta file `.si-workbench-meta.json`).
+  - `aidlc`: `{ "approach": "aidlc", "source": { "kind": "git" | "path",
+    … } }` — deploy the AIDLC scaffold from a **per-project** source (git
+    repo or local path). Not a global default: nothing is deployed unless
+    the project opts in with a source.
+  - `gas-town`: `{ "approach": "gas-town", … }` — gt/br rig + workspace
+    setup. **Only offered when the project is NOT Issue Radar-connected**
+    (the two orchestration models are mutually exclusive); radar-off-
+    tolerant if `gt`/`br` are absent.
 - `code-repo` pipeline: `git-baseline` → `radar-onboard` → `provisioning`
   (config-emit; executes in WS2, so its v1 status stays `needs-run` with a
   note).
@@ -157,11 +180,14 @@ Derived view, not stored extra: `GET /projects/{id}/state` returns
   workbench does not own Issue Radar, contracts.md §2).
 - `harnesses`: green when any harness marker is detected, amber otherwise.
 
-## 5. Generation (WS2)
+## 5. Generation
 
-`generate.preview(loadout, harnesses) →` file plan:
-`[ { path, emitter, item_ids, content } ]`. `generate.run` writes the files
-and **git-commits them into the project repo**, preview first.
+`generate.preview(project[, harnesses]) →` file plan:
+`[ { path, emitter, content } ]`. Targets default to the project's own
+`harnesses` selection; an explicit argument overrides. The `item.harnesses`
+filter (§2.1) is applied per target before each emitter runs. `generate.run`
+writes the files and **git-commits them into the project repo**, preview
+first.
 
 ## 6. Settings
 
