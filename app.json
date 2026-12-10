@@ -1,8 +1,8 @@
 {
   "name": "si-crewapp-workbench",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "displayName": "SI Workbench",
-  "description": "Project-oriented factory workbench for Kiro Crew. Two channels: Stable (the Issue Radar Project Importer — scan a parent folder, select subfolders, pick an owner per row, and each becomes a categorised project registered in Issue Radar with its own crew; opt-in creates the missing GitHub repos) and Experimental (opt-in via Settings: project registry and setup, reusable library with per-harness config emitters, MCP Foreman surface, durable workflow engine). Issue execution lives in Kiro Crew with Issue Radar watching the repos. Stdlib-only Python backend.",
+  "description": "Project-oriented factory workbench for Kiro Crew. Two channels: Stable (the Issue Radar Project Importer — scan a parent folder, select subfolders, pick an owner per row, and each becomes a categorised project registered in Issue Radar with its own named crew; every card folds away and the fold persists; opt-in creates the missing GitHub repos) and Experimental (opt-in via Settings: project registry and setup, reusable library with per-harness config emitters, MCP Foreman surface, durable workflow engine). Issue execution lives in Kiro Crew with Issue Radar watching the repos. Stdlib-only Python backend.",
   "author": "Silent Imperium",
   "iconPath": "assets/icon.png",
   "minKiroCrewVersion": "0.7.2",

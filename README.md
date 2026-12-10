@@ -34,7 +34,10 @@ Radar Project Importer** wizard (`GET /projects/scan` +
 the subfolders, you pick the ones to import, and each selected folder is
 registered in the project registry, **categorised** (by the parent folder's
 name or a custom label), put into **Issue Radar**, and given its **own
-crew** so Issue Radar picks up issues for it. Re-running is idempotent —
+crew** so Issue Radar picks up issues for it — each crew's name varies
+per project (a seeded rotation over Issue Radar's name pool keyed on
+`owner/repo`, so a bulk import never stands up a fleet of identically
+named crews, and re-runs stay deterministic). Re-running is idempotent —
 an existing project is updated in place, never duplicated.
 
 Owner is per row: a folder with a git origin is **reported as found** and
@@ -51,10 +54,13 @@ gated behind **two** switches: the `settings.experimental` master toggle
 toggle off the app has no Experimental tab at all and opens straight on
 Stable.
 
-Inside the project console the **Issue Radar box is collapsible**: a native
-`<details>` whose summary keeps the title and the connected/not-connected
-chip visible when folded away; the fold state persists in
-`localStorage` (`siwb-radar-open`), like the foreman panel.
+**Cards fold away** — on the Stable channel the importer card and the
+import-results card, and in the project console the Issue Radar box:
+native `<details>` whose summary keeps the title and its status chips
+visible when folded away; the fold state persists in `localStorage`
+(`siwb-wiz-open`, `siwb-results-open`, `siwb-radar-open`), like the
+foreman panel. A fresh import re-opens the results card even if it had
+been folded away.
 
 ## Dev
 

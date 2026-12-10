@@ -12,6 +12,10 @@ let savedForemanOpen = true; // the panel starts open until the user says otherw
 try { savedForemanOpen = localStorage.getItem("siwb-foreman-open") !== "0"; } catch {}
 let savedRadarOpen = true; // the Issue Radar box starts open until folded away
 try { savedRadarOpen = localStorage.getItem("siwb-radar-open") !== "0"; } catch {}
+let savedWizOpen = true; // the Stable importer card starts open until folded away
+try { savedWizOpen = localStorage.getItem("siwb-wiz-open") !== "0"; } catch {}
+let savedResultsOpen = true; // the import-results card starts open until folded away
+try { savedResultsOpen = localStorage.getItem("siwb-results-open") !== "0"; } catch {}
 let savedForemanW = 380;
 try {
   const w = Number(localStorage.getItem("siwb-foreman-width"));
@@ -39,6 +43,8 @@ const state = {
   projFilter: "all", projSort: "updated", projQuery: "",
   foremanOpen: savedForemanOpen, // docked side panel — persisted in localStorage
   radarOpen: savedRadarOpen,   // Issue Radar box fold state — persisted in localStorage
+  wizOpen: savedWizOpen,       // Stable importer card fold state — persisted in localStorage
+  resultsOpen: savedResultsOpen, // import-results card fold state — persisted in localStorage
 };
 let projCache = null;        // last /projects fetch — client-side filter/sort
 let projListEl = null;       // the projects-tab list container
@@ -485,20 +491,21 @@ function style() {
     .siwb .drawer > summary:hover { color: #E5C489; }
     .siwb .drawer[open] > summary { border-bottom: 1px solid var(--line2); }
     .siwb .drawerbody { padding: 8px 14px 12px; }
-    /* collapsible Issue Radar box: the summary is the card header, so the
-       fold needs no re-render — native <details>, state persisted by JS */
-    .siwb .card.radarcard { padding: 10px 14px; }
-    .siwb .card.radarcard > summary {
+    /* collapsible cards: the summary is the card header, so the fold needs
+       no re-render — native <details>, state persisted by JS. Shared by the
+       console Issue Radar box and the Stable importer cards. */
+    .siwb .card.foldcard { padding: 10px 14px; }
+    .siwb .card.foldcard > summary {
       display: flex; align-items: center; gap: 8px; margin: 0;
       font-size: 11px; font-weight: 700; letter-spacing: .1em;
       text-transform: uppercase; color: #A9B6CE; list-style: none;
     }
-    .siwb .card.radarcard > summary::-webkit-details-marker { display: none; }
-    .siwb .card.radarcard > summary:hover { color: var(--text); }
-    .siwb .card.radarcard > summary .tri { color: var(--muted); font-size: 10px; }
-    .siwb .card.radarcard > summary .tri::after { content: "▸"; }
-    .siwb .card.radarcard[open] > summary .tri::after { content: "▾"; }
-    .siwb .card.radarcard[open] > summary {
+    .siwb .card.foldcard > summary::-webkit-details-marker { display: none; }
+    .siwb .card.foldcard > summary:hover { color: var(--text); }
+    .siwb .card.foldcard > summary .tri { color: var(--muted); font-size: 10px; }
+    .siwb .card.foldcard > summary .tri::after { content: "▸"; }
+    .siwb .card.foldcard[open] > summary .tri::after { content: "▾"; }
+    .siwb .card.foldcard[open] > summary {
       margin-bottom: 9px; padding-bottom: 8px;
       border-bottom: 1px solid var(--line2);
     }
@@ -862,19 +869,63 @@ function stableTab() {
   const scanBox = h("div", {});
   if (wiz.scan) scanBox.replaceChildren(scanResults(wiz));
 
-  return h("div", {},
-    h("div", { class: "card" },
-      h("h3", {}, "Issue Radar Project Importer"),
-      h("p", { class: "muted" },
-        "Point at a parent folder and the wizard enumerates its subfolders. "
-        + "Pick the ones to import: each becomes a project in the registry, "
-        + "is categorised (by the parent folder's name or your custom "
-        + "label), registered in Issue Radar, and gets its own crew."),
-      h("div", { class: "inlineform", style: "margin:8px 0" }, folderInput, scanBtn),
-      scanBox),
-    wiz.results ? h("div", { class: "card" },
-      h("h3", {}, "Import results"),
-      resultsTable(wiz)) : null);
+  // Both Stable cards fold away: native <details> (the summary is the card
+  // header, so a fold needs no re-render and no refetch), fold state kept
+  // in localStorage — the same pattern as the console's Issue Radar box.
+  const wizDet = h("details", {
+    class: "card foldcard",
+    open: state.wizOpen ? "" : null,
+  },
+    h("summary", {},
+      h("span", { class: "tri" }),
+      "Issue Radar Project Importer",
+      wiz.scan ? h("span", { class: "chip dim" },
+        baseName(wiz.scan.path) + " · " + (wiz.scan.items || []).length +
+        " subfolder" + ((wiz.scan.items || []).length === 1 ? "" : "s"))
+        : null),
+    h("p", { class: "muted" },
+      "Point at a parent folder and the wizard enumerates its subfolders. "
+      + "Pick the ones to import: each becomes a project in the registry, "
+      + "is categorised (by the parent folder's name or your custom "
+      + "label), registered in Issue Radar, and gets its own crew."),
+    h("div", { class: "inlineform", style: "margin:8px 0" }, folderInput, scanBtn),
+    scanBox);
+  wizDet.ontoggle = () => {
+    state.wizOpen = wizDet.open;
+    try {
+      localStorage.setItem("siwb-wiz-open", wizDet.open ? "1" : "0");
+    } catch {}
+  };
+
+  let resultsDet = null;
+  if (wiz.results) {
+    const rows = wiz.results.results || [];
+    const nImp = rows.filter((r) => r.status === "imported").length;
+    const nSkip = rows.filter((r) => r.status === "skipped").length;
+    const nFail = rows.filter((r) => r.status === "failed").length;
+    resultsDet = h("details", {
+      class: "card foldcard",
+      open: state.resultsOpen ? "" : null,
+    },
+      h("summary", {},
+        h("span", { class: "tri" }),
+        "Import results",
+        nImp ? h("span", { class: "chip green" },
+          nImp + " imported") : null,
+        nSkip ? h("span", { class: "chip amber" },
+          nSkip + " skipped") : null,
+        nFail ? h("span", { class: "chip red" },
+          nFail + " failed") : null),
+      resultsTable(wiz));
+    resultsDet.ontoggle = () => {
+      state.resultsOpen = resultsDet.open;
+      try {
+        localStorage.setItem("siwb-results-open", resultsDet.open ? "1" : "0");
+      } catch {}
+    };
+  }
+
+  return h("div", {}, wizDet, resultsDet);
 }
 
 // Owner candidates for the per-row dropdown: the settings default owner
@@ -1059,6 +1110,10 @@ async function doImport() {
       },
     });
     wiz.results = r;
+    // fresh results always show — a new import re-opens the results card
+    // even if it was folded away earlier (the fold re-persists on toggle)
+    state.resultsOpen = true;
+    try { localStorage.setItem("siwb-results-open", "1"); } catch {}
     const n = (r.results || [])
       .filter((x) => x.status === "imported").length;
     ok = "imported " + n + " project" + (n === 1 ? "" : "s") +
@@ -1593,7 +1648,7 @@ function radarCard(pid, c) {
     } catch (e) { banner(e.message); regBtn.disabled = false; }
   };
   const det = h("details", {
-    class: "card radarcard",
+    class: "card foldcard",
     open: state.radarOpen ? "" : null,
   },
     h("summary", {},

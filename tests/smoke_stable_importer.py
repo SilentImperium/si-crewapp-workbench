@@ -169,6 +169,13 @@ try:
     check("registry: beta flagged radar-registered with a crew name",
           proj["radar"]["registered"] is True and proj["radar"]["crew"],
           str(proj["radar"]))
+    check("crew names vary across the batch (seeded rotation, not all alike)",
+          (res["alpha"].get("crew") or {}).get("name")
+          and (res["beta"].get("crew") or {}).get("name")
+          and (res["alpha"]["crew"].get("name")
+               != res["beta"]["crew"].get("name")),
+          "alpha=%s beta=%s" % ((res["alpha"].get("crew") or {}).get("name"),
+                                (res["beta"].get("crew") or {}).get("name")))
 
     # --- 3. idempotency: re-running updates in place, never duplicates ------
     n_before = len(api._STORE.load()["projects"])

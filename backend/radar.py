@@ -567,11 +567,23 @@ def _mint_crew_id():
     raise ValueError("could not mint an unused crew id")
 
 
-def _pick_crew_name(taken):
-    """The first unused pool name (crew_store_records.suggest_names' first
-    pass). Raises honestly if the pool is spent — a repo will not carry 24
-    crews."""
-    for n in _CREW_NAME_POOL:
+def _pick_crew_name(taken, seed=""):
+    """The first unused pool name. Radar's names are per-repo, so without a
+    seed every fresh repo grabs pool[0] and a bulk import stands up a fleet
+    of identically-named crews. ``seed`` (the owner/repo slug) rotates the
+    starting offset — hashed, not summed, so sibling folders distribute
+    evenly over the pool; the same slug always rotates the same way, so
+    re-runs stay deterministic. Raises honestly if the pool is spent — a
+    repo will not carry 24 crews."""
+    import hashlib  # local: only the name picker needs it
+    pool = _CREW_NAME_POOL
+    if seed:
+        start = int(hashlib.sha256(seed.encode("utf-8")).hexdigest(),
+                    16) % len(pool)
+    else:
+        start = 0
+    for i in range(len(pool)):
+        n = pool[(start + i) % len(pool)]
         if n not in taken:
             return n
     raise ValueError("Issue Radar's crew-name pool is exhausted for this "
@@ -597,7 +609,7 @@ def create_crew(owner, repo, name=None):
             with _file_lock(_mint_lock_path()):
                 taken = _read_crew_names(owner, repo)
                 if not name:
-                    name = _pick_crew_name(taken)
+                    name = _pick_crew_name(taken, seed=owner + "/" + repo)
                 if name in taken:
                     raise ValueError("a crew named %r already exists in this "
                                      "repo — pick another name" % name)

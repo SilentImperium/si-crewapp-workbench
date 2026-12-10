@@ -100,11 +100,12 @@ try:
     check("register: project record flagged",
           st == 200 and proj["radar"]["registered"] is True, str(proj)[:200])
     # register ALSO stands up ONE crew for the repo — the thing that makes
-    # Issue Radar pick up issues. First unused pool name, c_<8hex> id.
+    # Issue Radar pick up issues. A seeded pool name (varies per repo so a
+    # bulk import never names them all alike), c_<8hex> id.
     crew = out.get("crew") or {}
-    check("register: stands up a crew (pool name, c_<8hex> id)",
+    check("register: stands up a crew (seeded pool name, c_<8hex> id)",
           crew.get("ok") is True and crew.get("action") == "created"
-          and crew.get("name") == "Andromeda"
+          and crew.get("name") in radar._CREW_NAME_POOL
           and bool(radar.CREW_ID_RE.match(crew.get("id") or "")),
           str(crew)[:200])
     crew_file = os.path.join(RADAR_DATA, "repos", "acme", "widget",
@@ -116,14 +117,15 @@ try:
     check("register: crew record is Issue Radar's schema-1 shape",
           isinstance(rec, dict) and rec.get("schema") == 1
           and rec.get("id") == crew.get("id")
-          and rec.get("name") == "Andromeda"
+          and rec.get("name") == crew.get("name")
           and rec.get("slot_key") == "crew-" + (crew.get("id") or "")
           and rec.get("agent") == "kirocrew" and rec.get("enabled") is True
           and rec.get("retired_at") is None
           and str(rec.get("created_at", "")).endswith("Z"), str(rec)[:200])
     st, proj = api.dispatch("GET", "/projects/radar-proj")
     check("register: store radar.crew records the crew name",
-          st == 200 and proj["radar"]["crew"] == "Andromeda", str(proj)[:200])
+          st == 200 and proj["radar"]["crew"] == crew.get("name"),
+          str(proj)[:200])
 
     # --- 2. idempotent: second register changes nothing ---------------------
     before = read_cfg_bytes()
@@ -260,6 +262,21 @@ try:
     except ValueError as e:
         check("ensure_crew: missing owner/repo -> ValueError",
               "owner and repo are required" in str(e), str(e))
+    # seeded rotation: crew names VARY per repo (a bulk import must not
+    # name every crew alike) and stay deterministic per slug — the same
+    # slug always rotates the same way, and a taken name falls through to
+    # the next pool name
+    n_a = radar._pick_crew_name(set(), seed="acme/vary-one")
+    n_b = radar._pick_crew_name(set(), seed="acme/vary-two")
+    check("crew name: seeded rotation varies across repos",
+          n_a in radar._CREW_NAME_POOL and n_b in radar._CREW_NAME_POOL
+          and n_a != n_b, "%s vs %s" % (n_a, n_b))
+    nxt = radar._CREW_NAME_POOL[
+        (radar._CREW_NAME_POOL.index(n_a) + 1) % len(radar._CREW_NAME_POOL)]
+    check("crew name: seeded rotation is deterministic and skips taken",
+          radar._pick_crew_name(set(), seed="acme/vary-one") == n_a
+          and radar._pick_crew_name({n_a}, seed="acme/vary-one") == nxt,
+          "%s then %s" % (n_a, nxt))
 
     # --- 6c. retirement fidelity: retired crews leave the live list -----------
     # Radar's retire route keeps the record (DELETE /crew retires; the record
