@@ -169,6 +169,22 @@ def _run_dev(port):
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
+def _host_route(raw_path):
+    """Host-mode request path -> route-table path, or None if not proxied.
+
+    The query string MUST survive on the returned route: the gateway proxy
+    forwards /apps/<app>/api/projects/scan?path=... verbatim, and a route
+    that drops it breaks GET /projects/scan (it reads its argument from the
+    query string)."""
+    if raw_path.split("?", 1)[0] == "/health":
+        return "/health"
+    if raw_path.startswith("/api/"):
+        return raw_path[len("/api"):]
+    if raw_path == "/api":
+        return "/"
+    return None
+
+
 def _run_host(port):
     """Kiro Crew host mode: the gateway proxies /apps/<app>/api/* here and
     prepends /api/, so routes are served under /api/* plus bare /health."""
@@ -176,14 +192,8 @@ def _run_host(port):
 
     class Handler(BaseHTTPRequestHandler):
         def _handle(self):
-            path = self.path.split("?", 1)[0]
-            if path == "/health":
-                method, route = "GET", "/health"
-            elif path.startswith("/api/"):
-                method, route = self.command, path[len("/api"):]
-            elif path == "/api":
-                method, route = self.command, "/"
-            else:
+            route = _host_route(self.path)
+            if route is None:
                 self.send_response(404)
                 self.end_headers()
                 return
@@ -191,7 +201,7 @@ def _run_host(port):
             if bad:
                 _respond(self, bad, body)
                 return
-            status, payload = api.dispatch(method, route, body)
+            status, payload = api.dispatch(self.command, route, body)
             _respond(self, status, payload)
 
         do_GET = do_POST = do_PUT = do_DELETE = _handle

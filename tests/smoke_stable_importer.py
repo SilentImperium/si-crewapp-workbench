@@ -20,6 +20,7 @@ CREW_HOME = tempfile.mkdtemp(prefix="siwb-stable-crew-")
 os.environ["KIROCREW_HOME"] = CREW_HOME
 
 import api           # noqa: E402
+import main          # noqa: E402
 import radar         # noqa: E402
 
 DATA = tempfile.mkdtemp(prefix="siwb-stable-data-")
@@ -202,6 +203,24 @@ try:
     st, s = api.dispatch("POST", "/settings", {"experimental": False})
     check("settings: toggle turns back off",
           st == 200 and s.get("experimental") is False, str(s)[:200])
+
+    # --- 7. host-mode routing: the gateway proxy path -> route table --------
+    # regression: the host handler once stripped the query string, so
+    # GET /api/projects/scan?path=... reached the route as bare
+    # /projects/scan and the wizard's scan died with "path required".
+    check("host route: query string survives on /api/ routes",
+          main._host_route("/api/projects/scan?path=%20x") ==
+          "/projects/scan?path=%20x",
+          str(main._host_route("/api/projects/scan?path=%20x")))
+    check("host route: bare /api/ maps to the root",
+          main._host_route("/api") == "/", str(main._host_route("/api")))
+    check("host route: /health passes through (query tolerated)",
+          main._host_route("/health") == "/health"
+          and main._host_route("/health?x=1") == "/health")
+    check("host route: anything else is 404",
+          main._host_route("/other") is None
+          and main._host_route("/") is None,
+          str(main._host_route("/other")))
 
     print()
     if fails:

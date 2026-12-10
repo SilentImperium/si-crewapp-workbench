@@ -857,15 +857,21 @@ async function doScan(folderInput) {
   const f = (folderInput.value || "").trim();
   if (!f) { banner("enter a folder path first"); return; }
   wiz.folder = f;
+  let err = null;
   try {
     const r = await api("/projects/scan?path=" + encodeURIComponent(f));
-    if (r.error) { banner(r.error); return; }
-    wiz.scan = r;
-    wiz.sel = {};
-    for (const it of r.items) wiz.sel[it.path] = !it.imported;
-    if (!wiz.cat) wiz.cat = baseName(r.path);
-  } catch (e) { banner(e.message); }
+    if (r.error) err = r.error;
+    else {
+      wiz.scan = r;
+      wiz.sel = {};
+      for (const it of r.items) wiz.sel[it.path] = !it.imported;
+      if (!wiz.cat) wiz.cat = baseName(r.path);
+    }
+  } catch (e) { err = e.message; }
+  // render() first, then banner() — render replaces root's children and
+  // would wipe a banner shown before it
   render();
+  if (err) banner(err);
 }
 
 function scanResults(wiz) {
@@ -949,6 +955,7 @@ async function doImport() {
   if (!items.length) { banner("select at least one subfolder"); return; }
   wiz.busy = true;
   render();
+  let ok = null;
   try {
     const r = await api("/projects/bulk-import", {
       method: "POST",
@@ -960,11 +967,15 @@ async function doImport() {
     wiz.results = r;
     const n = (r.results || [])
       .filter((x) => x.status === "imported").length;
-    banner("imported " + n + " project" + (n === 1 ? "" : "s") +
-      " — registered, categorised, in Issue Radar", "ok");
-  } catch (e) { banner(e.message); }
+    ok = "imported " + n + " project" + (n === 1 ? "" : "s") +
+      " — registered, categorised, in Issue Radar";
+  } catch (e) { ok = null; wiz.err = e.message; }
   wiz.busy = false;
+  // render() first, then banner() — render replaces root's children and
+  // would wipe a banner shown before it
   render();
+  if (ok) banner(ok, "ok");
+  else if (wiz.err) banner(wiz.err);
 }
 
 function resultsTable(wiz) {
