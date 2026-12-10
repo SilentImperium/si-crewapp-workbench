@@ -37,6 +37,13 @@ name or a custom label), put into **Issue Radar**, and given its **own
 crew** so Issue Radar picks up issues for it. Re-running is idempotent —
 an existing project is updated in place, never duplicated.
 
+Owner is per row: a folder with a git origin is **reported as found** and
+never touched; a folder without one gets an **owner dropdown** (settings
+default owner, your GitHub login, your orgs — the same identities the
+Settings owner picker offers). An opt-in box then **creates the missing
+GitHub repo** (private, empty, idempotent) for the non-git folders under
+the picked owner; unchecked, the import just registers what is found.
+
 Every pre-existing feature (project registry + setup, library, foreman,
 workflow, harness manager) moves to the **Experimental** channel. It is
 gated behind **two** switches: the `settings.experimental` master toggle

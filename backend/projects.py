@@ -705,13 +705,19 @@ def bulk_import(store, data_dir, spec):
     """Register each selected folder as a project, categorise it, put it in
     Issue Radar, and stand up a crew. Returns a per-item report.
 
-    ``spec``: ``{folder, category, owner, items: [{path, name?, category?}]}``.
+    ``spec``: ``{folder, category, owner, create_repos?, items:
+    [{path, name?, category?, owner?}]}``.
     The category defaults to the parent folder's name (or a per-item custom
-    label). Owner/repo come from the folder's git origin when it has one;
-    otherwise from ``owner`` (the wizard's field, else the settings default)
-    with the repo derived from the folder name — flagged ``derived`` so the
-    UI is honest that the GitHub repo may not exist yet. Idempotent: an
-    existing project id is updated in place, never duplicated."""
+    label). Owner/repo come from the folder's git origin when it has one —
+    reported, never touched. Otherwise the owner is picked per row (the
+    wizard's dropdown: ``it.owner``), else ``owner`` (the wizard-level
+    field, else the settings default), with the repo derived from the
+    folder name — flagged ``derived`` so the UI is honest that the GitHub
+    repo may not exist yet. With ``create_repos`` true, derived (non-git)
+    folders get their GitHub repo created under the chosen owner (private,
+    empty, idempotent — ``github.ensure_repo``); the per-item report then
+    carries ``github_repo: {ok, note}``. Idempotent: an existing project id
+    is updated in place (path + category), never duplicated."""
     import radar
     folder = (spec.get("folder") or "").strip()
     category = (spec.get("category") or "").strip()
@@ -719,7 +725,8 @@ def bulk_import(store, data_dir, spec):
         category = os.path.basename(os.path.normpath(folder))
     default_owner = ((spec.get("owner") or "").strip()
                      or _default_owner(store.load()))
-    doc = store.load()  # github token source for radar registration
+    create_repos = bool(spec.get("create_repos"))
+    doc = store.load()  # github token source for repo create + radar
     results = []
     for it in spec.get("items") or []:
         path = (it.get("path") or "").strip()
@@ -736,8 +743,12 @@ def bulk_import(store, data_dir, spec):
         det = detect(path)
         owner, _, repo = (det.get("github_remote") or "").partition("/")
         derived = False
-        if not owner and default_owner:
-            owner, repo, derived = default_owner, _derive_pid(name), True
+        if not owner:
+            # the per-row pick (wizard dropdown) beats the wizard-level
+            # owner, which beats the settings default
+            pick = (it.get("owner") or "").strip() or default_owner
+            if pick:
+                owner, repo, derived = pick, _derive_pid(name), True
         abspath = os.path.abspath(path)
 
         # 1) the project registry: create, or update an existing record in
@@ -758,6 +769,15 @@ def bulk_import(store, data_dir, spec):
             results.append({"name": name, "path": abspath, "pid": pid,
                             "status": "failed", "note": str(e)})
             continue
+
+        # 1b) opt-in: make the GitHub side real for folders that are not
+        #     git repos yet — private + empty + idempotent. Git-remote
+        #     folders keep their real origin and are never touched.
+        #     ensure_repo never raises: it returns (ok, note) always.
+        repo_out = None
+        if create_repos and derived and owner and repo:
+            ok, note = github.ensure_repo(doc, owner, repo)
+            repo_out = {"ok": bool(ok), "note": note}
 
         # 2) Issue Radar + crew (only when a GitHub owner/repo is known)
         owner = (proj.get("repo") or {}).get("owner") or ""
@@ -793,6 +813,7 @@ def bulk_import(store, data_dir, spec):
             "name": name, "path": abspath, "pid": proj.get("id"),
             "category": cat, "already": already,
             "owner": owner, "repo": repo, "derived": derived,
+            "github_repo": repo_out,
             "radar": radar_out, "radar_error": radar_err,
             "crew": crew, "crew_error": crew_err,
             "status": "imported",

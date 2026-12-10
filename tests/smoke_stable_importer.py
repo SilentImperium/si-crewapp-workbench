@@ -20,8 +20,20 @@ CREW_HOME = tempfile.mkdtemp(prefix="siwb-stable-crew-")
 os.environ["KIROCREW_HOME"] = CREW_HOME
 
 import api           # noqa: E402
+import github        # noqa: E402
 import main          # noqa: E402
 import radar         # noqa: E402
+
+# hermetic: ensure_repo is a real GitHub write — record, never perform
+repo_calls = []
+
+
+def fake_ensure_repo(doc, o, n):
+    repo_calls.append((o, n))
+    return True, "patched (test)"
+
+
+github.ensure_repo = fake_ensure_repo
 
 DATA = tempfile.mkdtemp(prefix="siwb-stable-data-")
 WORK = tempfile.mkdtemp(prefix="siwb-stable-work-")
@@ -204,7 +216,51 @@ try:
     check("settings: toggle turns back off",
           st == 200 and s.get("experimental") is False, str(s)[:200])
 
-    # --- 7. host-mode routing: the gateway proxy path -> route table --------
+    # --- 7. per-row owner (wizard dropdown) + opt-in repo creation ----------
+    gamma = mksub(parent, "gamma")         # plain folder, no git
+    repo_calls.clear()
+
+    # per-row owner — no top-level owner sent at all
+    st, out = api.dispatch("POST", "/projects/bulk-import", {
+        "folder": parent, "category": "rowown",
+        "items": [{"path": gamma, "owner": "perrow"}],
+    })
+    res = {r["name"]: r for r in out.get("results") or []}
+    check("owner: per-row pick used when there is no git remote",
+          st == 200 and res["gamma"]["owner"] == "perrow"
+          and res["gamma"]["repo"] == "gamma"
+          and res["gamma"]["derived"] is True,
+          str(res.get("gamma"))[:250])
+    check("owner: create_repos off -> GitHub untouched", repo_calls == [],
+          str(repo_calls))
+
+    # the git origin is the truth: a per-row pick can't shadow it
+    st, out = api.dispatch("POST", "/projects/bulk-import", {
+        "folder": parent, "create_repos": True,
+        "items": [{"path": beta, "owner": "wrongowner"}],
+    })
+    res = {r["name"]: r for r in out.get("results") or []}
+    check("owner: git remote wins over any per-row pick",
+          st == 200 and res["beta"]["owner"] == "acme"
+          and res["beta"]["derived"] is False,
+          str(res.get("beta"))[:250])
+    check("owner: git-remote items never reach ensure_repo",
+          repo_calls == [], str(repo_calls))
+
+    # opt-in repo creation for the non-git folder (re-import is fine)
+    st, out = api.dispatch("POST", "/projects/bulk-import", {
+        "folder": parent, "create_repos": True,
+        "items": [{"path": gamma, "owner": "perrow"}],
+    })
+    res = {r["name"]: r for r in out.get("results") or []}
+    check("create_repos: ensure_repo called with the picked owner",
+          st == 200 and repo_calls == [("perrow", "gamma")],
+          str(repo_calls))
+    check("create_repos: result carries the github note",
+          (res["gamma"].get("github_repo") or {}).get("ok") is True,
+          str(res.get("gamma"))[:250])
+
+    # --- 8. host-mode routing: the gateway proxy path -> route table --------
     # regression: the host handler once stripped the query string, so
     # GET /api/projects/scan?path=... reached the route as bare
     # /projects/scan and the wizard's scan died with "path required".

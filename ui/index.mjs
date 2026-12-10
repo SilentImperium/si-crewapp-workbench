@@ -810,10 +810,15 @@ function field(name, label, required = false) {
 // scan its subfolders -> select the ones to import -> one shared category
 // (default: the parent folder's name, or a custom label) -> import. Each
 // selected folder is registered in the project registry, categorised, put
-// into Issue Radar and given a crew.
+// into Issue Radar and given a crew. Owner: git-remote folders are
+// reported as found; non-git folders get a per-row owner dropdown (the
+// settings default owner, the authenticated login, and the user's orgs),
+// and an opt-in box creates the missing GitHub repos under those owners.
 function wizardState() {
   if (!state.wiz) state.wiz = {
-    folder: "", scan: null, sel: {}, cat: "", owner: "",
+    folder: "", scan: null, sel: {}, cat: "",
+    owners: [], defOwner: "", ownersTried: false, ownersFailed: false,
+    selOwner: {}, createRepos: false,
     results: null, busy: false,
   };
   return state.wiz;
@@ -852,6 +857,33 @@ function stableTab() {
       resultsTable(wiz)) : null);
 }
 
+// Owner candidates for the per-row dropdown: the settings default owner
+// first, then the authenticated GitHub login and the user's orgs — the
+// same identities the Settings default-owner dropdown offers. Best-effort:
+// no token / API down -> empty list, rows fall back to a free-text owner.
+// Successes are cached for the session; failures are retried on the next
+// scan (the user may authorise GitHub in between).
+async function loadOwnerCandidates(wiz) {
+  if (wiz.owners.length || (wiz.ownersTried && !wiz.ownersFailed)) return;
+  wiz.ownersTried = true;
+  wiz.ownersFailed = false;
+  const [ident, settings] = await Promise.all([
+    api("/github/identity").catch(() => null),
+    api("/settings").catch(() => null),
+  ]);
+  const dflt = (((settings || {}).github || {}).default_owner || "").trim();
+  const cands = [];
+  const push = (o) => {
+    o = (o || "").trim();
+    if (o && !cands.includes(o)) cands.push(o);
+  };
+  push(dflt);
+  if (ident) { push(ident.login); for (const o of ident.orgs || []) push(o); }
+  wiz.owners = cands;
+  wiz.defOwner = dflt || cands[0] || "";
+  if (!cands.length) wiz.ownersFailed = true;
+}
+
 async function doScan(folderInput) {
   const wiz = wizardState();
   const f = (folderInput.value || "").trim();
@@ -866,6 +898,7 @@ async function doScan(folderInput) {
       wiz.sel = {};
       for (const it of r.items) wiz.sel[it.path] = !it.imported;
       if (!wiz.cat) wiz.cat = baseName(r.path);
+      await loadOwnerCandidates(wiz);
     }
   } catch (e) { err = e.message; }
   // render() first, then banner() — render replaces root's children and
@@ -886,6 +919,31 @@ function scanResults(wiz) {
       checked: wiz.sel[it.path] ? "" : null,
       onchange: () => { wiz.sel[it.path] = cb.checked; },
     });
+    // Owner: a git origin is the truth — report it, never offer to
+    // override it. No git remote -> the per-row dropdown (settings
+    // default owner, your login, your orgs); with nothing discovered,
+    // a free-text field keeps the wizard usable without a token.
+    let ownerCell;
+    if (it.github_remote) {
+      ownerCell = h("span", { class: "chip green" },
+        it.github_remote.split("/")[0] + " (git)");
+    } else if (wiz.owners.length) {
+      const cur = wiz.selOwner[it.path] || wiz.defOwner
+        || wiz.owners[0] || "";
+      ownerCell = h("select", {
+        "aria-label": "owner for " + it.name,
+        onchange: (e) => { wiz.selOwner[it.path] = e.target.value; },
+      }, wiz.owners.map((o) => h("option", {
+        value: o, selected: o === cur ? "" : null,
+      }, o)));
+    } else {
+      ownerCell = h("input", {
+        type: "text", style: "width:9em",
+        value: wiz.selOwner[it.path] || "",
+        placeholder: "owner", "aria-label": "owner for " + it.name,
+        oninput: (e) => { wiz.selOwner[it.path] = e.target.value; },
+      });
+    }
     return h("tr", {},
       h("td", {}, cb),
       h("td", {}, it.name),
@@ -895,6 +953,7 @@ function scanResults(wiz) {
           it.is_git ? "git" : "no git"),
         it.github_remote
           ? h("span", { class: "chip dim" }, it.github_remote) : null),
+      h("td", {}, ownerCell),
       h("td", {}, it.harnesses.length
         ? h("span", { class: "chip dim" }, it.harnesses.join(", ")) : "—"),
       h("td", {}, it.imported
@@ -916,10 +975,10 @@ function scanResults(wiz) {
     type: "text", value: wiz.cat, "aria-label": "category",
     oninput: (e) => { wiz.cat = e.target.value; },
   });
-  const ownerInput = h("input", {
-    type: "text", value: wiz.owner, "aria-label": "default owner",
-    placeholder: "blank = settings default owner",
-    oninput: (e) => { wiz.owner = e.target.value; },
+  const crBox = h("input", {
+    type: "checkbox", "aria-label": "also create missing github repos",
+    checked: wiz.createRepos ? "" : null,
+    onchange: (e) => { wiz.createRepos = e.target.checked; },
   });
   const importBtn = h("button", {
     type: "button", disabled: wiz.busy ? "" : null,
@@ -936,17 +995,22 @@ function scanResults(wiz) {
         h("tr", {},
           h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "folder"),
           h("th", { scope: "col" }, "path"),
-          h("th", { scope: "col" }, "git"), h("th", { scope: "col" }, "harnesses"),
+          h("th", { scope: "col" }, "git"), h("th", { scope: "col" }, "owner"),
+          h("th", { scope: "col" }, "harnesses"),
           h("th", { scope: "col" }, "registry")),
         items.map(row))),
     h("div", { class: "inlineform", style: "margin:10px 0 0" },
       h("label", { class: "f" }, "Category ", catInput),
-      h("label", { class: "f" }, "Owner ", ownerInput),
+      h("label", { class: "f" }, crBox,
+        " create missing GitHub repos (private, empty)"),
       importBtn),
     h("p", { class: "hint" },
       "category defaults to the parent folder's name — override it with any "
-      + "custom label. Owner is only needed for folders without a git "
-      + "origin; leave blank to fall back to the settings default owner."));
+      + "custom label. Owner: folders with a git origin are reported as "
+      + "found and never touched; for the rest, pick the owner per row — "
+      + "that is who the repo and the Issue Radar entry belong to. The box "
+      + "creates the GitHub repo (private, empty) for non-git folders; "
+      + "unchecked, the import just registers what is found."));
 }
 
 async function doImport() {
@@ -960,8 +1024,16 @@ async function doImport() {
     const r = await api("/projects/bulk-import", {
       method: "POST",
       body: {
-        folder: wiz.scan.path, category: wiz.cat, owner: wiz.owner,
-        items: items.map((it) => ({ path: it.path, name: it.name })),
+        folder: wiz.scan.path, category: wiz.cat,
+        create_repos: !!wiz.createRepos,
+        items: items.map((it) => ({
+          path: it.path, name: it.name,
+          // git-remote folders: the backend takes the origin, never the
+          // pick. Non-git: the per-row dropdown (else the default owner,
+          // else the backend falls back to the settings default).
+          owner: it.github_remote ? ""
+            : (wiz.selOwner[it.path] || wiz.defOwner || ""),
+        })),
       },
     });
     wiz.results = r;
@@ -987,6 +1059,7 @@ function resultsTable(wiz) {
         h("th", { scope: "col" }, "project"),
         h("th", { scope: "col" }, "status"),
         h("th", { scope: "col" }, "category"),
+        h("th", { scope: "col" }, "github repo"),
         h("th", { scope: "col" }, "issue radar"),
         h("th", { scope: "col" }, "crew"),
         h("th", { scope: "col" }, "note")),
@@ -997,6 +1070,10 @@ function resultsTable(wiz) {
             : r.status === "skipped" ? "amber" : "red",
           r.status)),
         h("td", {}, r.category || "—"),
+        h("td", {}, r.github_repo
+          ? chip(r.github_repo.ok ? "green" : "amber",
+                 r.github_repo.ok ? "ready" : "not created")
+          : "—"),
         h("td", {}, r.radar
           ? chip("green", "registered · " + (r.radar.action || "ok"))
           : r.radar_error ? chip("red", "error") : "—"),
@@ -1004,7 +1081,9 @@ function resultsTable(wiz) {
           ? chip("green", r.crew.name || "crew")
           : r.crew_error ? chip("red", "error") : "—"),
         h("td", { class: "muted" },
-          r.note || r.radar_error || r.crew_error || "")))));
+          r.note
+          || (r.github_repo && !r.github_repo.ok ? r.github_repo.note : "")
+          || r.radar_error || r.crew_error || "")))));
 }
 
 function projectsTab() {
