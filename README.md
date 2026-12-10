@@ -9,7 +9,7 @@ The single, project-oriented interface for Kiro Crew. Start in
 | Path | What |
 |---|---|
 | `app.json` | Kiro Crew app manifest (menu icon, UI entry, backend entry, proxy) |
-| `ui/index.mjs` | tab shell (Projects · Library · Settings); per-project sub-tabs overview/setup/**config**/generate/workflow; Settings carries the harness manager — zero deps |
+| `ui/index.mjs` | two-channel shell — **Stable** (Issue Radar Project Importer wizard) and **Experimental** (opt-in: Projects · Library · Settings + harness manager + foreman); zero deps |
 | `backend/main.py` | entry point: `--dev` (127.0.0.1 http) or `--gateway` (stdin/stdout, HMAC) |
 | `backend/api.py` | route table + handlers (pure functions over the store) |
 | `backend/projects.py` | project registry, import detection, setup pipeline, live Issue Radar verify |
@@ -25,6 +25,24 @@ The single, project-oriented interface for Kiro Crew. Start in
 | `backend/foreman.py` | chat-driven operator: tool-calling loop over the route table |
 | `backend/mcp.py` | Foreman MCP: hand-rolled JSON-RPC 2.0 over NDJSON stdio (WS3) |
 | `backend/workflow.py` | durable DAG engine: trigger/llm/http/code/logic/human-approve (WS4) |
+
+## Channels: Stable vs Experimental
+
+The app opens on the **Stable** channel. Its one feature is the **Issue
+Radar Project Importer** wizard (`GET /projects/scan` +
+`POST /projects/bulk-import`): point it at a parent folder, it enumerates
+the subfolders, you pick the ones to import, and each selected folder is
+registered in the project registry, **categorised** (by the parent folder's
+name or a custom label), put into **Issue Radar**, and given its **own
+crew** so Issue Radar picks up issues for it. Re-running is idempotent —
+an existing project is updated in place, never duplicated.
+
+Every pre-existing feature (project registry + setup, library, foreman,
+workflow, harness manager) moves to the **Experimental** channel. It is
+gated behind **two** switches: the `settings.experimental` master toggle
+(Settings → Experimental) **and** selecting the Experimental tab. With the
+toggle off the app has no Experimental tab at all and opens straight on
+Stable.
 
 ## Dev
 
@@ -62,9 +80,10 @@ green.
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
 watching the repos (the workbench reads Issue Radar's registry live to
 verify a project's connection; its one write is one-click repo
-registration — locked, additive, live-verified). The UI
-(Projects/Library/Settings tabs, project Config sub-tab, Settings harness
-manager), the MCP server, and the Foreman all drive one route table.
+registration — locked, additive, live-verified). The Stable importer, the
+Experimental channel (Projects/Library/Settings tabs, project Config
+sub-tab, Settings harness manager), the MCP server, and the Foreman all
+drive one route table.
 
 Remaining: real-mode PKCE token exchange (needs a GitHub OAuth App client
 id in `settings.github.client_id`).

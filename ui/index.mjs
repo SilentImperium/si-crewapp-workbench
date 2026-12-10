@@ -24,7 +24,13 @@ try {
 } catch {}
 let scrollMemoTimer = null;
 const state = {
-  tab: "projects", project: null,
+  // channel: "stable" opens on the Issue Radar project importer; the
+  // "experimental" channel holds every pre-existing feature (projects,
+  // library) and only exists when settings.experimental is on.
+  tab: "stable", experimental: false,
+  expSub: "projects",           // experimental sub-tab: "projects" | "library"
+  wiz: null,                     // the stable importer wizard's state
+  project: null,
   libtab: "items",              // library sub-tab: "items" | "loadouts"
   projForm: null,            // null | "new" | "import" — form sub-view
   projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
@@ -666,8 +672,10 @@ function render() {
   root.replaceChildren(topbar(), workspaceEl);
   applyForemanW(); // re-assert the width on whatever root node we now have
   // the foreman panel is persistent: re-attach it (never rebuilt here) so the
-  // conversation, scroll position and draft input survive view switches
-  if (state.foremanOpen) workspaceEl.append(foremanPanelEl());
+  // conversation, scroll position and draft input survive view switches —
+  // but only on the experimental channel (foreman is an experimental feature)
+  if (state.foremanOpen && state.experimental && state.tab === "experimental")
+    workspaceEl.append(foremanPanelEl());
   restoreScroll();
   // async views (the project list etc.) land a frame later: give the memo a
   // second chance once content settles, unless the user moved in the meantime
@@ -740,34 +748,252 @@ function toggleForeman() {
 }
 
 function topbar() {
-  const tabs = ["projects", "library", "settings"];
+  // The app opens on the Stable channel. The Experimental channel (and the
+  // foreman that belongs to it) only exists once the settings toggle is on.
+  const expOn = !!state.experimental;
+  const tabs = [["stable", "Stable"]];
+  if (expOn) tabs.push(["experimental", "Experimental"]);
+  tabs.push(["settings", "Settings"]);
   return h("header", { class: "topbar" },
     h("span", { class: "logo" }, "SI Workbench"),
-    h("nav", { "aria-label": "sections" }, tabs.map((t) =>
+    h("nav", { "aria-label": "sections" }, tabs.map(([t, label]) =>
       h("button", {
         class: "tab" + (!state.project && state.tab === t ? " on" : ""),
         type: "button",
         "aria-pressed": String(!state.project && state.tab === t),
         onclick: () => { state.tab = t; state.project = null; state.projForm = null; render(); },
-      }, t))),
-    h("button", {
-      class: "tab foreman-toggle" + (state.foremanOpen ? " on" : ""),
-      type: "button",
-      "aria-pressed": String(state.foremanOpen),
-      title: "toggle the foreman side panel",
-      onclick: toggleForeman,
-    }, "Chat with Foreman"));
+      }, label))),
+    expOn && state.tab === "experimental"
+      ? h("button", {
+          class: "tab foreman-toggle" + (state.foremanOpen ? " on" : ""),
+          type: "button",
+          "aria-pressed": String(state.foremanOpen),
+          title: "toggle the foreman side panel",
+          onclick: toggleForeman,
+        }, "Chat with Foreman")
+      : null);
 }
 
 function tabView() {
-  if (state.tab === "projects") return projectsTab();
-  if (state.tab === "library") return libraryTab();
-  return settingsTab();
+  // hard guard: the experimental channel dies with the settings toggle
+  if (state.tab === "experimental" && !state.experimental) {
+    state.tab = "stable";
+    return stableTab();
+  }
+  if (state.tab === "experimental") return experimentalView();
+  if (state.tab === "settings") return settingsTab();
+  return stableTab();
+}
+
+/** The experimental channel: every pre-existing feature lives behind this
+ *  sub-bar (Projects, Library), reachable only with the toggle on. */
+function experimentalView() {
+  return h("div", {},
+    h("div", { class: "subbar" },
+      ["projects", "library"].map((s) =>
+        h("button", {
+          class: "tab" + (state.expSub === s ? " on" : ""),
+          type: "button",
+          "aria-pressed": String(state.expSub === s),
+          onclick: () => { state.expSub = s; render(); },
+        }, s))),
+    state.expSub === "library" ? libraryTab() : projectsTab());
 }
 
 function field(name, label, required = false) {
   return h("label", { class: "f" }, label + " ",
     h("input", { type: "text", name, required: required || null }));
+}
+
+// --- STABLE: the Issue Radar project importer (wizard) ----------------------
+// The first stable feature. Walks the user through: pick a parent folder ->
+// scan its subfolders -> select the ones to import -> one shared category
+// (default: the parent folder's name, or a custom label) -> import. Each
+// selected folder is registered in the project registry, categorised, put
+// into Issue Radar and given a crew.
+function wizardState() {
+  if (!state.wiz) state.wiz = {
+    folder: "", scan: null, sel: {}, cat: "", owner: "",
+    results: null, busy: false,
+  };
+  return state.wiz;
+}
+
+function baseName(p) {
+  return String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "";
+}
+
+function stableTab() {
+  const wiz = wizardState();
+  const folderInput = h("input", {
+    type: "text", class: "wizpath",
+    placeholder: "C:\\path\\to\\parent-folder",
+    value: wiz.folder, "aria-label": "parent folder to scan",
+    onkeydown: (e) => { if (e.key === "Enter") doScan(folderInput); },
+  });
+  const scanBtn = h("button", { type: "button" }, "Scan folder");
+  scanBtn.onclick = () => doScan(folderInput);
+
+  const scanBox = h("div", {});
+  if (wiz.scan) scanBox.replaceChildren(scanResults(wiz));
+
+  return h("div", {},
+    h("div", { class: "card" },
+      h("h3", {}, "Issue Radar Project Importer"),
+      h("p", { class: "muted" },
+        "Point at a parent folder and the wizard enumerates its subfolders. "
+        + "Pick the ones to import: each becomes a project in the registry, "
+        + "is categorised (by the parent folder's name or your custom "
+        + "label), registered in Issue Radar, and gets its own crew."),
+      h("div", { class: "inlineform", style: "margin:8px 0" }, folderInput, scanBtn),
+      scanBox),
+    wiz.results ? h("div", { class: "card" },
+      h("h3", {}, "Import results"),
+      resultsTable(wiz)) : null);
+}
+
+async function doScan(folderInput) {
+  const wiz = wizardState();
+  const f = (folderInput.value || "").trim();
+  if (!f) { banner("enter a folder path first"); return; }
+  wiz.folder = f;
+  try {
+    const r = await api("/projects/scan?path=" + encodeURIComponent(f));
+    if (r.error) { banner(r.error); return; }
+    wiz.scan = r;
+    wiz.sel = {};
+    for (const it of r.items) wiz.sel[it.path] = !it.imported;
+    if (!wiz.cat) wiz.cat = baseName(r.path);
+  } catch (e) { banner(e.message); }
+  render();
+}
+
+function scanResults(wiz) {
+  const items = wiz.scan.items || [];
+  if (!items.length) {
+    return h("p", { class: "muted" },
+      "no subfolders found in " + wiz.scan.path);
+  }
+  const row = (it) => {
+    const cb = h("input", {
+      type: "checkbox", "aria-label": "import " + it.name,
+      checked: wiz.sel[it.path] ? "" : null,
+      onchange: () => { wiz.sel[it.path] = cb.checked; },
+    });
+    return h("tr", {},
+      h("td", {}, cb),
+      h("td", {}, it.name),
+      h("td", { class: "muted" }, it.path),
+      h("td", {},
+        h("span", { class: "chip " + (it.is_git ? "green" : "dim") },
+          it.is_git ? "git" : "no git"),
+        it.github_remote
+          ? h("span", { class: "chip dim" }, it.github_remote) : null),
+      h("td", {}, it.harnesses.length
+        ? h("span", { class: "chip dim" }, it.harnesses.join(", ")) : "—"),
+      h("td", {}, it.imported
+        ? h("span", { class: "chip amber" }, "already imported") : "—"));
+  };
+  const allBtn = h("button", { class: "ghost", type: "button" }, "select all");
+  allBtn.onclick = () => {
+    for (const it of items) if (!it.imported) wiz.sel[it.path] = true;
+    render();
+  };
+  const noneBtn = h("button", { class: "ghost", type: "button" }, "select none");
+  noneBtn.onclick = () => {
+    for (const it of items) wiz.sel[it.path] = false;
+    render();
+  };
+  const nSel = items.filter((it) => wiz.sel[it.path]).length;
+
+  const catInput = h("input", {
+    type: "text", value: wiz.cat, "aria-label": "category",
+    oninput: (e) => { wiz.cat = e.target.value; },
+  });
+  const ownerInput = h("input", {
+    type: "text", value: wiz.owner, "aria-label": "default owner",
+    placeholder: "blank = settings default owner",
+    oninput: (e) => { wiz.owner = e.target.value; },
+  });
+  const importBtn = h("button", {
+    type: "button", disabled: wiz.busy ? "" : null,
+  }, wiz.busy ? "importing…" : "Import " + nSel + " selected");
+  importBtn.onclick = doImport;
+
+  return h("div", {},
+    h("div", { class: "btnrow", style: "margin:6px 0" }, allBtn, noneBtn,
+      h("span", { class: "muted" },
+        items.length + " subfolder" + (items.length === 1 ? "" : "s") +
+        " · " + nSel + " selected")),
+    h("div", { class: "tblwrap" },
+      h("table", {},
+        h("tr", {},
+          h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "folder"),
+          h("th", { scope: "col" }, "path"),
+          h("th", { scope: "col" }, "git"), h("th", { scope: "col" }, "harnesses"),
+          h("th", { scope: "col" }, "registry")),
+        items.map(row))),
+    h("div", { class: "inlineform", style: "margin:10px 0 0" },
+      h("label", { class: "f" }, "Category ", catInput),
+      h("label", { class: "f" }, "Owner ", ownerInput),
+      importBtn),
+    h("p", { class: "hint" },
+      "category defaults to the parent folder's name — override it with any "
+      + "custom label. Owner is only needed for folders without a git "
+      + "origin; leave blank to fall back to the settings default owner."));
+}
+
+async function doImport() {
+  const wiz = wizardState();
+  const items = (wiz.scan.items || []).filter((it) => wiz.sel[it.path]);
+  if (!items.length) { banner("select at least one subfolder"); return; }
+  wiz.busy = true;
+  render();
+  try {
+    const r = await api("/projects/bulk-import", {
+      method: "POST",
+      body: {
+        folder: wiz.scan.path, category: wiz.cat, owner: wiz.owner,
+        items: items.map((it) => ({ path: it.path, name: it.name })),
+      },
+    });
+    wiz.results = r;
+    const n = (r.results || [])
+      .filter((x) => x.status === "imported").length;
+    banner("imported " + n + " project" + (n === 1 ? "" : "s") +
+      " — registered, categorised, in Issue Radar", "ok");
+  } catch (e) { banner(e.message); }
+  wiz.busy = false;
+  render();
+}
+
+function resultsTable(wiz) {
+  const rows = wiz.results.results || [];
+  const chip = (kind, text) => h("span", { class: "chip " + kind }, text);
+  return h("div", { class: "tblwrap" },
+    h("table", {},
+      h("tr", {},
+        h("th", { scope: "col" }, "project"),
+        h("th", { scope: "col" }, "status"),
+        h("th", { scope: "col" }, "category"),
+        h("th", { scope: "col" }, "issue radar"),
+        h("th", { scope: "col" }, "crew"),
+        h("th", { scope: "col" }, "note")),
+      rows.map((r) => h("tr", {},
+        h("td", {}, r.name),
+        h("td", {}, chip(
+          r.status === "imported" ? "green"
+            : r.status === "skipped" ? "amber" : "red",
+          r.status)),
+        h("td", {}, r.category || "—"),
+        h("td", {}, r.radar
+          ? chip("green", "registered · " + (r.radar.action || "ok"))
+          : r.radar_error ? chip("red", "error") : "—"),
+        h("td", {}, r.crew
+          ? chip("green", r.crew.name || "crew")
+          : r.crew_error ? chip("red", "error") : "—"),
+        h("td", { class: "muted" },
+          r.note || r.radar_error || r.crew_error || "")))));
 }
 
 function projectsTab() {
@@ -1816,7 +2042,8 @@ function dangerCard(proj) {
         method: "POST", body: { delete_files: deleteFiles } });
       // render() first, then banner() — render replaces root's children
       state.project = null;
-      state.tab = "projects";
+      state.tab = state.experimental ? "experimental" : "stable";
+      state.expSub = "projects";
       render();
       banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
     }));
@@ -2730,11 +2957,26 @@ function settingsTab() {
     h("h3", {}, "OAuth"),
     num("oauth.port", "PKCE loopback port", "legacy web-flow callback port — the device flow (Authorize) does not use it"),
   );
+  // The master switch for the Experimental channel. Off by default: the
+  // app opens on the Stable channel (the Issue Radar project importer);
+  // turning this on adds the Experimental tab with every pre-existing
+  // feature behind it.
+  const expCard = h("div", { class: "card" },
+    h("h3", {}, "Experimental"),
+    h("label", { class: "f" }, "Enable experimental features ",
+      reg("experimental", h("input", {
+        type: "checkbox", "aria-label": "enable experimental features",
+      }))),
+    h("p", { class: "hint" },
+      "off by default — the app opens on the Stable channel (the Issue "
+      + "Radar project importer). Turning this on adds the Experimental "
+      + "tab, where every pre-existing feature lives: the project "
+      + "registry, the library, and the foreman."));
   const adv = h("details", {},
     h("summary", {}, "Advanced — raw JSON"),
     raw);
 
-  const box = h("div", { class: "cards" }, gh,
+  const box = h("div", { class: "cards" }, gh, expCard,
     h("div", { class: "card" }, wf, gw, adv), harnessManager());
 
   // keep the reminder in step with the port field and with loaded settings
@@ -2781,6 +3023,7 @@ function settingsTab() {
           default_owner: (in0["github.default_owner"].value || "").trim(),
         },
         oauth: { port: Number(in0["oauth.port"].value) || 8742 },
+        experimental: !!in0["experimental"].checked,
       };
       const custom = (modelCustom.value || "").trim();
       const model = custom || modelSel.value;
@@ -2794,9 +3037,12 @@ function settingsTab() {
     save.disabled = true;
     try {
       await api("/settings", { method: "POST", body: doc });
+      // the experimental switch changes the topbar itself: adopt it and
+      // re-render (banner after render — render replaces root's children)
+      state.experimental = !!doc.experimental;
+      render();
       banner("saved", "ok");
       rawDirty = false;
-      syncNote();
     } catch (e) { banner(e.message); }
     finally { save.disabled = false; }
   };
@@ -2810,6 +3056,12 @@ function mount(el) {
   root.classList.add("siwb");
   style();
   render();
+  // Bootstrap: the Experimental channel exists only when the settings
+  // toggle is on — fetch it once, then re-render if it changed anything.
+  api("/settings").then((s) => {
+    const on = !!(s && s.experimental);
+    if (on !== state.experimental) { state.experimental = on; render(); }
+  }).catch(() => {}); // no backend yet: stay on the Stable channel
 }
 
 // Kiro Crew host: the host injects React before import and renders this

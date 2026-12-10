@@ -280,6 +280,25 @@ def _route(method, path, body=None):
             return 201, projects.import_project(_STORE, fpath)
         except ValueError as e:
             return 400, {"error": str(e)}
+    # --- the stable Issue Radar project importer (wizard) --------------------
+    # GET /projects/scan?path=<folder>  -> enumerate import candidates
+    # POST /projects/bulk-import        -> register selected folders with a
+    #   shared category, auto-Issue-Radar + crew each. Placed before the
+    #   generic /projects/<pid> matcher so these literals never get eaten.
+    if p == "/projects/scan" and m in ("GET", "POST"):
+        fpath = ((body or {}).get("path")
+                 or (q.get("path") or [""])[0] or "").strip()
+        if not fpath:
+            return 400, {"error": "path required"}
+        try:
+            return 200, projects.scan_folder(_STORE, fpath)
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    if p == "/projects/bulk-import" and m == "POST":
+        try:
+            return 200, projects.bulk_import(_STORE, _DATA_DIR, body or {})
+        except ValueError as e:
+            return 400, {"error": str(e)}
     if p.startswith("/projects/") and p.endswith("/state"):
         pid = p[len("/projects/"):-len("/state")]
         proj = _STORE.load()["projects"].get(pid)

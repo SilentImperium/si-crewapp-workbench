@@ -156,6 +156,10 @@ def create_project(store, spec):
             "name": name,
             "type": spec.get("type", "code-repo"),
             "path": spec.get("path", ""),
+            # category — a grouping label (the importer derives it from the
+            # parent folder name, or the user gives a custom one). Empty =
+            # uncategorised.
+            "category": (spec.get("category") or "").strip(),
             "repo": {"owner": owner,
                      "repo": spec.get("repo", ""),
                      "baseline": spec.get("baseline") or "main"},
@@ -187,7 +191,7 @@ def update_project(store, pid, patch):
     if not isinstance(patch, dict) or not patch:
         raise ValueError("patch must be a non-empty object")
     allowed = {"path", "owner", "repo", "baseline", "crew", "pinned",
-               "harnesses", "provisioning"}
+               "harnesses", "provisioning", "category"}
     bad = sorted(k for k in patch if k not in allowed)
     if bad:
         raise ValueError("unknown field(s): %s (allowed: %s)"
@@ -199,6 +203,8 @@ def update_project(store, pid, patch):
             raise KeyError(pid)
         if "path" in patch:
             proj["path"] = patch["path"]
+        if "category" in patch:
+            proj["category"] = (patch["category"] or "").strip()
         if "owner" in patch:
             proj["repo"]["owner"] = patch["owner"]
         if "repo" in patch:
@@ -637,6 +643,161 @@ def import_project(store, path):
     if git_note:
         report["git"] = git_note
     return report
+
+
+# --- the stable importer: folder scan + bulk import ---------------------------
+# The Issue Radar project importer (the first STABLE feature). It takes a
+# parent folder, enumerates its subfolders as candidates, and registers the
+# selected ones: each becomes a project in the registry (categorised by the
+# parent folder name or a custom label), is put into Issue Radar, and gets a
+# crew so Issue Radar picks up issues for it. Stdlib only; reuses the same
+# radar.register / radar.ensure_crew the one-click console route uses.
+
+def _normpath(path):
+    """Normalise a path for identity comparison (absolute, lowercased)."""
+    try:
+        return os.path.abspath(path or "").lower()
+    except OSError:
+        return (path or "").lower()
+
+
+def scan_folder(store, path):
+    """Enumerate the DIRECT subfolders of ``path`` as import candidates.
+    Read-only. Each entry carries the facts the wizard shows the user: git
+    state, the GitHub remote, detected harness markers, and whether the
+    folder is already registered. Hidden folders (dotfiles) are skipped."""
+    apath = os.path.abspath(path or "")
+    out = {"path": apath, "error": None, "items": []}
+    if not path or not os.path.isdir(apath):
+        out["error"] = "not a directory: %s" % (path or "(empty)")
+        return out
+    try:
+        known = {_normpath(p.get("path"))
+                 for p in store.load()["projects"].values() if p.get("path")}
+    except Exception:  # noqa: BLE001 — a store hiccup must not break the scan
+        known = set()
+    try:
+        names = sorted(os.listdir(apath))
+    except OSError as e:
+        out["error"] = "cannot list %s: %s" % (apath, e)
+        return out
+    for name in names:
+        if name.startswith("."):
+            continue
+        sub = os.path.join(apath, name)
+        if not os.path.isdir(sub):
+            continue
+        det = detect(sub)
+        out["items"].append({
+            "name": name,
+            "path": sub,
+            "is_git": bool(det.get("is_git")),
+            "github_remote": det.get("github_remote"),
+            "baseline": det.get("baseline"),
+            "harnesses": sorted(
+                k for k, v in (det.get("harnesses") or {}).items() if v),
+            "imported": _normpath(sub) in known,
+        })
+    return out
+
+
+def bulk_import(store, data_dir, spec):
+    """Register each selected folder as a project, categorise it, put it in
+    Issue Radar, and stand up a crew. Returns a per-item report.
+
+    ``spec``: ``{folder, category, owner, items: [{path, name?, category?}]}``.
+    The category defaults to the parent folder's name (or a per-item custom
+    label). Owner/repo come from the folder's git origin when it has one;
+    otherwise from ``owner`` (the wizard's field, else the settings default)
+    with the repo derived from the folder name — flagged ``derived`` so the
+    UI is honest that the GitHub repo may not exist yet. Idempotent: an
+    existing project id is updated in place, never duplicated."""
+    import radar
+    folder = (spec.get("folder") or "").strip()
+    category = (spec.get("category") or "").strip()
+    if not category and folder:
+        category = os.path.basename(os.path.normpath(folder))
+    default_owner = ((spec.get("owner") or "").strip()
+                     or _default_owner(store.load()))
+    doc = store.load()  # github token source for radar registration
+    results = []
+    for it in spec.get("items") or []:
+        path = (it.get("path") or "").strip()
+        if not path or not os.path.isdir(path):
+            results.append({
+                "name": (it.get("name") or path or "?"), "path": path,
+                "status": "skipped",
+                "note": "not a directory — nothing imported"})
+            continue
+        name = ((it.get("name") or "").strip()
+                or os.path.basename(os.path.normpath(path)))
+        cat = (it.get("category") or category).strip()
+        pid = _derive_pid(name)
+        det = detect(path)
+        owner, _, repo = (det.get("github_remote") or "").partition("/")
+        derived = False
+        if not owner and default_owner:
+            owner, repo, derived = default_owner, _derive_pid(name), True
+        abspath = os.path.abspath(path)
+
+        # 1) the project registry: create, or update an existing record in
+        #    place (the importer's contract is "this folder IS this project")
+        already = pid in store.load()["projects"]
+        try:
+            if already:
+                proj = update_project(store, pid, {
+                    "path": abspath, "category": cat})
+            else:
+                proj = create_project(store, {
+                    "name": name, "path": abspath, "category": cat,
+                    "owner": owner, "repo": repo,
+                    "baseline": det.get("baseline") or "main",
+                    "radar": True,
+                })
+        except (ValueError, KeyError) as e:
+            results.append({"name": name, "path": abspath, "pid": pid,
+                            "status": "failed", "note": str(e)})
+            continue
+
+        # 2) Issue Radar + crew (only when a GitHub owner/repo is known)
+        owner = (proj.get("repo") or {}).get("owner") or ""
+        repo = (proj.get("repo") or {}).get("repo") or ""
+        radar_out = crew = radar_err = crew_err = None
+        if owner and repo:
+            try:
+                radar_out = radar.register(doc, owner, repo)
+            except ValueError as e:
+                radar_err = str(e)
+            try:
+                crew = radar.ensure_crew(owner, repo, "")
+            except ValueError as e:
+                crew_err = str(e)
+            if radar_out:
+                crew_name = (crew or {}).get("name")
+
+                def mut(d, pid=pid, crew_name=crew_name):
+                    p2 = d["projects"].get(pid)
+                    if p2:
+                        r = p2.setdefault("radar", {})
+                        r["registered"] = True
+                        if crew_name:
+                            r["crew"] = crew_name
+                        p2["updated"] = _now()
+                store.save(mut)
+        else:
+            radar_err = ("no GitHub owner/repo — give the folder a git "
+                         "origin or set an owner, then re-run to connect "
+                         "it in Issue Radar")
+
+        results.append({
+            "name": name, "path": abspath, "pid": proj.get("id"),
+            "category": cat, "already": already,
+            "owner": owner, "repo": repo, "derived": derived,
+            "radar": radar_out, "radar_error": radar_err,
+            "crew": crew, "crew_error": crew_err,
+            "status": "imported",
+        })
+    return {"folder": folder, "category": category, "results": results}
 
 
 def _plan_steps(report, radar_connected=False):

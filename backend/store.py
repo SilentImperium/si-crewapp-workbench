@@ -19,6 +19,11 @@ DEFAULT_DOC = {
             "default_owner": "",          # fallback owner for new projects
         },
         "oauth": {"port": 8742},
+        # master switch for the Experimental channel. Off by default: the
+        # app opens on the Stable channel (the Issue Radar project importer)
+        # and every pre-existing feature stays hidden until this is on AND
+        # the user picks the Experimental tab.
+        "experimental": False,
     },
     "projects": {},
     "workflow_runs": {},
