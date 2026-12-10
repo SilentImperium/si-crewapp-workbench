@@ -10,6 +10,8 @@ let savedProjMode = "grid";
 try { savedProjMode = localStorage.getItem("siwb-proj-mode") === "table" ? "table" : "grid"; } catch {}
 let savedForemanOpen = true; // the panel starts open until the user says otherwise
 try { savedForemanOpen = localStorage.getItem("siwb-foreman-open") !== "0"; } catch {}
+let savedRadarOpen = true; // the Issue Radar box starts open until folded away
+try { savedRadarOpen = localStorage.getItem("siwb-radar-open") !== "0"; } catch {}
 let savedForemanW = 380;
 try {
   const w = Number(localStorage.getItem("siwb-foreman-width"));
@@ -36,6 +38,7 @@ const state = {
   projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
   projFilter: "all", projSort: "updated", projQuery: "",
   foremanOpen: savedForemanOpen, // docked side panel — persisted in localStorage
+  radarOpen: savedRadarOpen,   // Issue Radar box fold state — persisted in localStorage
 };
 let projCache = null;        // last /projects fetch — client-side filter/sort
 let projListEl = null;       // the projects-tab list container
@@ -482,6 +485,23 @@ function style() {
     .siwb .drawer > summary:hover { color: #E5C489; }
     .siwb .drawer[open] > summary { border-bottom: 1px solid var(--line2); }
     .siwb .drawerbody { padding: 8px 14px 12px; }
+    /* collapsible Issue Radar box: the summary is the card header, so the
+       fold needs no re-render — native <details>, state persisted by JS */
+    .siwb .card.radarcard { padding: 10px 14px; }
+    .siwb .card.radarcard > summary {
+      display: flex; align-items: center; gap: 8px; margin: 0;
+      font-size: 11px; font-weight: 700; letter-spacing: .1em;
+      text-transform: uppercase; color: #A9B6CE; list-style: none;
+    }
+    .siwb .card.radarcard > summary::-webkit-details-marker { display: none; }
+    .siwb .card.radarcard > summary:hover { color: var(--text); }
+    .siwb .card.radarcard > summary .tri { color: var(--muted); font-size: 10px; }
+    .siwb .card.radarcard > summary .tri::after { content: "▸"; }
+    .siwb .card.radarcard[open] > summary .tri::after { content: "▾"; }
+    .siwb .card.radarcard[open] > summary {
+      margin-bottom: 9px; padding-bottom: 8px;
+      border-bottom: 1px solid var(--line2);
+    }
     .siwb .eco {
       border: 1px solid var(--line2); border-radius: 8px;
       padding: 7px 10px; margin: 6px 0;
@@ -1545,7 +1565,10 @@ function drawer(title, makeBody) {
 }
 
 /** Issue Radar: registry facts, crews, and the one-click register —
- *  "hey it's in issue radar now, easy peasy". */
+ *  "hey it's in issue radar now, easy peasy". The card folds away: the
+ *  summary keeps the title + status chip visible when collapsed, the fold
+ *  is a native <details> (no re-render, no refetch), and the fold state
+ *  persists in localStorage — same pattern as the foreman panel. */
 function radarCard(pid, c) {
   const r = c.radar || {};
   const crews = r.crews || [];
@@ -1567,15 +1590,21 @@ function radarCard(pid, c) {
       banner(parts.join(" · "), out.crew_error ? "warn" : "ok");
     } catch (e) { banner(e.message); regBtn.disabled = false; }
   };
-  return h("div", { class: "card" },
-    h("h3", {}, "Issue Radar"),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "status"),
-      h("span", { class: "v" },
-        h("span", {
-          class: "chip " + (r.connected ? "green" : "amber"),
-        }, r.connected ? "connected" : "not connected"),
-        r.note ? h("span", { class: "muted" }, " — " + r.note) : null)),
+  const det = h("details", {
+    class: "card radarcard",
+    open: state.radarOpen ? "" : null,
+  },
+    h("summary", {},
+      h("span", { class: "tri" }),
+      "Issue Radar",
+      h("span", { class: "chip " + (r.connected ? "green" : "amber") },
+        r.connected ? "connected" : "not connected"),
+      crews.length
+        ? h("span", { class: "chip dim" },
+            crews.length + " crew" + (crews.length === 1 ? "" : "s"))
+        : null),
+    r.note ? h("p", { class: "muted", style: "margin:0 0 8px;font-size:12px" },
+      r.note) : null,
     h("div", { class: "kv" },
       h("span", { class: "k" }, "config"),
       h("span", { class: "v" },
@@ -1615,6 +1644,13 @@ function radarCard(pid, c) {
       + "(additive, locked under its own lock — never touches other rows) "
       + "and stands up one crew for it, so Issue Radar picks up issues on "
       + "the crew's idle clock"));
+  det.ontoggle = () => {
+    state.radarOpen = det.open;
+    try {
+      localStorage.setItem("siwb-radar-open", det.open ? "1" : "0");
+    } catch {}
+  };
+  return det;
 }
 
 /** Repo & git facts, straight from the folder on disk (read-only). */

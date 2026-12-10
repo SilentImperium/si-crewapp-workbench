@@ -51,6 +51,11 @@ gated behind **two** switches: the `settings.experimental` master toggle
 toggle off the app has no Experimental tab at all and opens straight on
 Stable.
 
+Inside the project console the **Issue Radar box is collapsible**: a native
+`<details>` whose summary keeps the title and the connected/not-connected
+chip visible when folded away; the fold state persists in
+`localStorage` (`siwb-radar-open`), like the foreman panel.
+
 ## Dev
 
 ```
