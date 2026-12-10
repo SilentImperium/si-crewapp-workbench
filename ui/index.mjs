@@ -837,7 +837,7 @@ function field(name, label, required = false) {
 function wizardState() {
   if (!state.wiz) state.wiz = {
     folder: "", scan: null, sel: {}, cat: "",
-    owners: [], defOwner: "", ownersTried: false, ownersFailed: false,
+    owners: [], defOwner: "", identOK: false,
     selOwner: {}, createRepos: false,
     results: null, busy: false,
   };
@@ -880,13 +880,13 @@ function stableTab() {
 // Owner candidates for the per-row dropdown: the settings default owner
 // first, then the authenticated GitHub login and the user's orgs — the
 // same identities the Settings default-owner dropdown offers. Best-effort:
-// no token / API down -> empty list, rows fall back to a free-text owner.
-// Successes are cached for the session; failures are retried on the next
-// scan (the user may authorise GitHub in between).
+// no token / API down -> the saved default alone, rows fall back to a
+// free-text owner. The discovered identities are cached for the session,
+// but a saved default is NOT discovery: while GitHub identity is missing
+// every scan re-tries it (the user may authorise GitHub in between), so
+// the dropdown grows from one row to all of them the moment a token exists.
 async function loadOwnerCandidates(wiz) {
-  if (wiz.owners.length || (wiz.ownersTried && !wiz.ownersFailed)) return;
-  wiz.ownersTried = true;
-  wiz.ownersFailed = false;
+  if (wiz.owners.length && wiz.identOK) return;
   const [ident, settings] = await Promise.all([
     api("/github/identity").catch(() => null),
     api("/settings").catch(() => null),
@@ -899,9 +899,10 @@ async function loadOwnerCandidates(wiz) {
   };
   push(dflt);
   if (ident) { push(ident.login); for (const o of ident.orgs || []) push(o); }
+  wiz.identOK = !!(ident
+    && ((ident.login || "").trim() || (ident.orgs || []).length));
   wiz.owners = cands;
   wiz.defOwner = dflt || cands[0] || "";
-  if (!cands.length) wiz.ownersFailed = true;
 }
 
 async function doScan(folderInput) {
@@ -1015,7 +1016,8 @@ function scanResults(wiz) {
         h("tr", {},
           h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "folder"),
           h("th", { scope: "col" }, "path"),
-          h("th", { scope: "col" }, "git"), h("th", { scope: "col" }, "owner"),
+          h("th", { scope: "col" }, "git"),
+          h("th", { scope: "col" }, "GitHub Owner"),
           h("th", { scope: "col" }, "harnesses"),
           h("th", { scope: "col" }, "registry")),
         items.map(row))),
