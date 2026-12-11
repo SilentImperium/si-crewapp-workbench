@@ -2796,6 +2796,12 @@ function healthDashboard(steps, pid, c) {
   const done = enabled.filter((s) => s.status === "done").length;
   const skipped = all.length - enabled.length;
   const allGreen = enabled.length > 0 && done === enabled.length;
+  // the git-baseline run is a REAL remediation — it creates the missing
+  // repo on GitHub, commits what's on disk and pushes. While the live
+  // check is red the button says "fix", not "validate": a remediation
+  // hidden behind a validate label is a remediation nobody finds.
+  const ghStep = all.find((s) => s.id === "git-baseline");
+  const ghFix = !ghStep || ghStep.status !== "done";
   return h("details", {
     class: "card foldcard",
     style: "grid-column: 1 / -1",
@@ -2814,14 +2820,28 @@ function healthDashboard(steps, pid, c) {
             skipped + " skipped")
         : null),
     h("p", { class: "muted" },
-      "Validate a step on demand — idempotent, safe to re-run. The "
-      + "indented rows carry the repo & git facts exactly as the folder "
-      + "on disk reports them; git-baseline's status is verified live "
-      + "against GitHub, not remembered."),
+      ghFix
+        ? "The GitHub side isn't verified yet — 'Fix GitHub Setup' does "
+          + "the real work: creates the repo on GitHub if it's missing, "
+          + "commits what's on disk and pushes (idempotent, safe to "
+          + "re-run). The indented rows carry the repo & git facts "
+          + "exactly as the folder on disk reports them."
+        : "Validate a step on demand — idempotent, safe to re-run. The "
+          + "indented rows carry the repo & git facts exactly as the "
+          + "folder on disk reports them; git-baseline's status is "
+          + "verified live against GitHub, not remembered."),
     pipelineView(all, pid, {
       labels: {
-        "git-baseline": "Validate GitHub Setup",
+        "git-baseline": ghFix
+          ? "Fix GitHub Setup" : "Validate GitHub Setup",
         "radar-onboard": "Validate Radar Setup",
+      },
+      titles: {
+        "git-baseline": "idempotent: creates the repo on GitHub if it's "
+          + "missing, commits what's on disk and pushes — never clobbers "
+          + "an existing origin remote",
+        "radar-onboard": "live-verifies the Issue Radar registry; "
+          + "registering is the one-click button on the Issue Radar card",
       },
       hideDisable: true,
       facts: (s) => stepFacts(s, c),
@@ -2892,9 +2912,10 @@ function stepFacts(s, c) {
  * run and disable actions on the right. Read-only when pid is null.
  * `opts` (all optional) restyles it per caller WITHOUT touching the
  * Experimental console's plain usage: { labels: {stepId: runButtonLabel},
- * hideDisable, facts: step -> node } — the Stable health dashboard uses
- * all three (per-step Validate labels, no disable toggle, and the repo &
- * git facts injected as indented rows under each step).
+ * titles: {stepId: runButtonTooltip}, hideDisable, facts: step -> node }
+ * — the Stable health dashboard uses all four (per-step Fix/Validate
+ * labels + tooltips, no disable toggle, and the repo & git facts
+ * injected as indented rows under each step).
  */
 function pipelineView(steps, pid, opts) {
   if (!steps || !steps.length) {
@@ -2953,7 +2974,8 @@ function pipelineView(steps, pid, opts) {
         s.note ? h("div", { class: "pnote" }, s.note) : null,
         (opts && opts.facts) ? opts.facts(s) : null),
       pid ? h("div", { class: "pacts btnrow" },
-        h("button", { onclick: runStep(s) },
+        h("button", { onclick: runStep(s),
+          title: (opts && opts.titles && opts.titles[s.id]) || null },
           (opts && opts.labels && opts.labels[s.id]) || "run check"),
         (opts && opts.hideDisable) ? null
           : h("button", { class: "ghost",
