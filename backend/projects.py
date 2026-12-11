@@ -546,7 +546,11 @@ def _radar_check(owner, repo):
     Pure file read — never touches the workbench store (safe inside a
     store.save mutate) and never writes Issue Radar's config."""
     if not owner or not repo:
-        return "needs-run", ("no GitHub owner/repo on the project — set "
+        # The registry lookup is keyed on the project's owner/repo, so a
+        # missing slug blocks the radar check itself — phrase the note as
+        # the radar verification it is, never as a git instruction.
+        return "needs-run", ("can't verify the Issue Radar connection — "
+                             "no owner/repo on the project to look up; set "
                              "them (Overview → Update), then re-run")
     slug = "%s/%s" % (owner, repo)
     entry = _radar_entry(_radar_registry(), owner, repo)
