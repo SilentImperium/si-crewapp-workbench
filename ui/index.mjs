@@ -1352,17 +1352,75 @@ function identityCard(proj, c) {
         : null));
 }
 
+/** The crew shell route of the Issue Radar app (same app name the
+ *  backend uses to find its registry under $KIROCREW_HOME/apps). */
+const RADAR_APP_ROUTE = "/apps/issue-radar";
+
+/** Jump to the Issue Radar app inside the crew shell, WITH this
+ *  project's repo preselected. This UI runs inside the shell SPA,
+ *  which routes /apps/:name — so a pushState plus a popstate ask the
+ *  shell's router to move WITHOUT a reload. A hidden probe inside our
+ *  own tree tells us whether the router actually moved (our tree is
+ *  what unmounts when it does); if it hasn't after a beat, force the
+ *  change with a full location load — the SPA boots into any route.
+ *  Outside the shell (dev.html) there is no router to ask, so say so
+ *  instead of navigating somewhere dead. */
+function showInRadar(repo) {
+  if (!window.location.pathname.startsWith("/apps/")) {
+    banner("Issue Radar opens inside Kiro Crew — press this button "
+      + "from the app running in the crew shell (this page is "
+      + "standalone)");
+    return;
+  }
+  // Point Issue Radar's remembered selection at THIS project before
+  // the route changes. Radar's page seeds itself on mount from
+  // localStorage["kc:issue-radar:active-repo"] and keeps it whenever
+  // the ref matches a connected repo (its own scope key is
+  // provider:host:owner/repo, verbatim casing — and the workbench's
+  // register wrote this record's owner/repo into Radar's config
+  // verbatim, so they match by construction). We share the shell's
+  // origin, so it is the same storage. Best-effort: blocked storage,
+  // or a future Radar that renames/reshapes the key, degrades to
+  // today's behaviour — Radar's loader validates the shape and falls
+  // back to its picker.
+  const owner = ((repo || {}).owner || "").trim();
+  const name = ((repo || {}).repo || "").trim();
+  if (owner && name) {
+    try {
+      localStorage.setItem("kc:issue-radar:active-repo",
+        JSON.stringify({ owner: owner, repo: name,
+                         provider: "github", host: "github.com" }));
+    } catch (e) { /* blocked — the jump still happens */ }
+  }
+  const probe = document.createElement("span");
+  probe.hidden = true;
+  (root || document.body).appendChild(probe);
+  try {
+    window.history.pushState(null, "", RADAR_APP_ROUTE);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  } catch (e) { /* the probe check below is the safety net */ }
+  setTimeout(() => {
+    // router moved -> our tree, probe and all, is gone: nothing to do.
+    // still attached -> the router ignored the popstate; load it hard.
+    if (document.documentElement.contains(probe)) {
+      window.location.assign(RADAR_APP_ROUTE);
+    }
+  }, 800);
+}
+
 /** Open & verify: the daily moves on a set-up project, one horizontal
  *  row tucked right under the health dashboard (full-width, same grid
- *  span). GitHub (the repo URL), Explorer, and a terminal at the
- *  project folder — all guarded backend actions against this
- *  project's own folder (POST /projects/<pid>/open; the backend
- *  refuses anything else). Two parked features, deliberately:
- *  Re-verify (every fetch of this view live-verifies the chips
- *  server-side, so a button added nothing) and harness launching (a
- *  raw CLI spawn can't give a visible terminal on Windows — .cmd
- *  shims don't exec and TUIs need a window; the backend launch
- *  targets stay in place, dormant, until that is fixed properly). */
+ *  span). GitHub (the repo URL), Issue Radar (the app jump, WITH this
+ *  project's repo preselected — Radar keeps the seed only while the
+ *  repo is connected, else it falls back to its picker), Explorer, and
+ *  a terminal at the project folder — the opens are guarded backend
+ *  actions against this project's own folder (POST /projects/<pid>/open;
+ *  the backend refuses anything else). Two parked features,
+ *  deliberately: Re-verify (every fetch of this view live-verifies the
+ *  chips server-side, so a button added nothing) and harness launching
+ *  (a raw CLI spawn can't give a visible terminal on Windows — .cmd
+ *  shims don't exec and TUIs need a window; the backend launch targets
+ *  stay in place, dormant, until that is fixed properly). */
 function quickOpenCard(pid, proj) {
   const repo = proj.repo || {};
   const ghUrl = repo.owner && repo.repo
@@ -1391,6 +1449,12 @@ function quickOpenCard(pid, proj) {
     btns.push(h("span", { class: "muted" },
       "no owner/repo on the record — GitHub link unavailable"));
   }
+  const rb = h("button", {}, "Open in Issue Radar");
+  rb.title = "jump into the Issue Radar app in the crew shell with this "
+    + "project's repo preselected (Radar keeps the selection only while "
+    + "the repo is connected — otherwise it opens its picker)";
+  rb.onclick = () => showInRadar(repo);
+  btns.push(rb);
   btns.push(opener("Open in Explorer", "explorer"),
     opener("Open in terminal", "terminal"));
   return h("div", { class: "card", style: "grid-column: 1 / -1" },
