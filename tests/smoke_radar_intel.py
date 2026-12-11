@@ -428,8 +428,8 @@ try:
           st == 200 and old["provisioning"]["approach"] == "gas-city",
           str(old.get("provisioning")))
     names = {s["id"]: s["name"] for s in old.get("steps", [])}
-    check("migration: step names refreshed from CODE_REPO_STEPS",
-          "gas-city" in names.get("provisioning", "")
+    check("migration: stale provisioning step stripped, radar name refreshed",
+          "provisioning" not in names
           and names.get("radar-onboard") != "stale radar name",
           str(names))
     shutil.rmtree(DATA2, ignore_errors=True)

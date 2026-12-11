@@ -110,15 +110,15 @@ check("provision detail: unprovisioned shape",
 st, d404 = call("GET", "/projects/nope/provision")
 check("provision detail: 404 on unknown project", st == 404, str(st))
 
-# run the provisioning step (config-emit), then re-read the detail
+# run provisioning (config-emit) via its dedicated route — provisioning is
+# NOT a setup step anymore — then re-read the detail
 st, _ = call("POST", "/projects/%s/update" % p["id"],
              {"provisioning": {"approach": "config-emit"}})
-st, out = call("POST", "/projects/%s/setup/run" % p["id"],
-               {"step": "provisioning"})
-check("setup/run provisioning: 200", st == 200, "%s %s" % (st, json.dumps(out)[:120]))
-check("step result carries status + note",
-      isinstance(out, list) and out
-      and "status" in out[0] and "note" in out[0])
+st, out = call("POST", "/projects/%s/provision/run" % p["id"])
+check("provision/run: 200", st == 200, "%s %s" % (st, json.dumps(out)[:120]))
+check("run result carries status + note",
+      isinstance(out, dict) and "status" in out and "note" in out,
+      json.dumps(out)[:160])
 st, d2 = call("GET", "/projects/%s/provision" % p["id"])
 check("provision detail: config-emit after run",
       st == 200 and d2.get("approach") == "config-emit"

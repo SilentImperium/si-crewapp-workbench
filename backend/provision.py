@@ -16,8 +16,8 @@ carries an approach plus per-approach config:
   the toolchain is absent — never a fake green.
 
 Every entry point is doc-based: nothing here loads or saves the store
-(the lock is not reentrant — ``projects.run_step`` calls these inside a
-``store.save`` mutate). Stdlib only.
+(the lock is not reentrant — the ``/provision/run`` route calls these
+inside a ``store.save`` mutate). Stdlib only.
 """
 import hashlib
 import json
@@ -49,8 +49,8 @@ def unconfigured_note():
     """Shared note for a project with no provisioning configured — the
     run and the live view must say the same thing."""
     return ("no provisioning configured — set an approach in the project's "
-            "Provisioning settings (config-emit | aidlc | gas-city), or "
-            "disable this step to finish setup without provisioning")
+            "Provisioning settings (config-emit | aidlc | gas-city), then "
+            "run it from the Provisioning card")
 
 
 # --- meta file ----------------------------------------------------------------
@@ -166,7 +166,7 @@ def check_config_emit(doc, proj, data_dir):
                              "fix the project's path)" % root)
     meta = read_meta(root)
     if not _meta_matches(meta, "config-emit"):
-        return "needs-run", "not emitted yet — run the provisioning step"
+        return "needs-run", "not emitted yet — run provisioning"
     try:
         plan = emitters.plan_for(doc, proj, data_dir)
     except ValueError as e:
@@ -328,8 +328,7 @@ def check_aidlc(doc, proj, data_dir):
                              "Provisioning settings")
     meta = read_meta(root)
     if not _meta_matches(meta, "aidlc"):
-        return "needs-run", "scaffold not deployed yet — run the " \
-                            "provisioning step"
+        return "needs-run", "scaffold not deployed yet — run provisioning"
     recorded = meta.get("files") or {}
     missing = [p for p, h in recorded.items() if _disk_sha(root, p) != h]
     if missing:

@@ -33,8 +33,9 @@ The workbench tracks:
 - projects (code repos / work sites) — the first-class citizens. Each
   project carries its own loadout reference, its target harnesses, and an
   OPTIONAL provisioning config (config-emit / aidlc / gas-city; null =
-  unprovisioned). Setup pipeline: git baseline, Issue Radar connection,
-  provisioning step; dependency chips reflect live state.
+  unprovisioned). Setup pipeline: git baseline, Issue Radar connection;
+  dependency chips reflect live state. Provisioning is NOT a pipeline
+  step — it is config you run on demand (run_provision).
 - a component library with loadouts, and harness config generation from it
 - a harness registry: built-ins (universal, kiro, claude-code, opencode,
   codex, roo, cursor, gemini-cli, cline) are fixed; custom harnesses are
@@ -43,9 +44,11 @@ The workbench tracks:
 - resumable workflow runs
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
-watching them. The workbench reads Issue Radar's registry live; its one
-write is repo registration there (locked, additive, live-verified). It
-never edits or removes Issue Radar's other rows.
+watching them. The workbench reads Issue Radar's registry live; its
+writes are repo registration + crew creation there (locked, additive,
+live-verified), and — on an explicit instruction — deregistration (removes
+only this project's row) and crew retirement (sets retired_at; the record
+stays on disk). It never edits or removes Issue Radar's other rows.
 
 Rules of the site:
 - Read state with tools before you act; never guess ids. get_console is
@@ -74,8 +77,9 @@ Rules of the site:
   - aidlc deploys only from the project's own source (a git repo or a
     local path) — there is no global default; without a source the run
     fails with a clear note.
-  - The provisioning step is live-verified (hash drift detection); a
-    stored "done" never goes stale green. get_provision shows the truth.
+  - provisioning is run on demand with run_provision (it is not a setup
+    step). It is live-verified (hash drift detection); get_provision
+    shows the truth, never a stale "done".
 - Harness registry rules: built-in ids may never be shadowed, and
   built-ins can't be edited or deleted — the tools say so when you try.
   Custom harnesses are workbench configuration, not library items.
@@ -87,6 +91,10 @@ Rules of the site:
 - Removing a project is fine; deleting its local files is not. Never pass
   delete_files=true unless the operator explicitly says the files should go
   too — and name the folder you are about to wipe before you do it.
+- Deregister (deregister_project) is the polite exit: it removes the
+  project from the workbench registry, removes its row from Issue Radar,
+  and retires its crews (records kept on disk). The local folder is never
+  touched. Only on explicit operator instruction — name the project first.
 - Report what you did: ids, states, and errors verbatim.
 - If a tool fails, read the error, correct the cause, and retry at most once.
 - Be terse and direct like a good foreman. No filler, no cheerleading.
@@ -149,6 +157,13 @@ TOOLS = [
         "default; delete_files=true wipes the folder too — irreversible, so "
         "only on explicit operator instruction.",
         {"project": _S, "delete_files": {"type": "boolean"}}, ("project",)),
+    _fn("deregister_project",
+        "Take a project out of circulation: removes it from the workbench "
+        "registry, removes its row from Issue Radar's registry, and retires "
+        "its crews (records kept on disk, hidden from the crew list). The "
+        "local folder is NEVER touched. Only on explicit operator "
+        "instruction.",
+        {"project": _S}, ("project",)),
     _fn("start_workflow",
         "Start a workflow run for a project (needs a saved graph).",
         {"project": _S}),
@@ -183,6 +198,11 @@ TOOLS = [
         "A project's provisioning detail: configured approach + live "
         "status (unprovisioned | needs-run | done | failed), note, and "
         "meta summary when one exists. Always live — never stale.",
+        {"project": _S}, ("project",)),
+    _fn("run_provision",
+        "Run the project's configured provisioning approach (config-emit | "
+        "aidlc | gas-city). null config = an honest unprovisioned note; "
+        "gas-city is gated on the live radar check. Returns {status, note}.",
         {"project": _S}, ("project",)),
     _fn("list_loadouts", "Loadouts with their resolved item ids.", {}),
     _fn("assign_loadout",
@@ -379,6 +399,13 @@ def _execute(name, args, dispatch):
         return dispatch("POST",
                         "/projects/%s/remove" % urllib.parse.quote(pid),
                         {"delete_files": bool(a.get("delete_files"))})
+    if name == "deregister_project":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        return dispatch("POST",
+                        "/projects/%s/deregister" % urllib.parse.quote(pid),
+                        {})
     if name == "start_workflow":
         return dispatch("POST", "/workflow/start", {"project": proj or None})
     if name == "step_workflow":
@@ -428,6 +455,13 @@ def _execute(name, args, dispatch):
             return 400, {"error": "project required"}
         return dispatch("GET",
                         "/projects/%s/provision" % urllib.parse.quote(pid))
+    if name == "run_provision":
+        pid = a.get("project") or ""
+        if not pid:
+            return 400, {"error": "project required"}
+        return dispatch("POST",
+                        "/projects/%s/provision/run"
+                        % urllib.parse.quote(pid), None)
     if name == "list_loadouts":
         return dispatch("GET", "/loadouts")
     if name == "assign_loadout":

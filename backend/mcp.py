@@ -33,6 +33,9 @@ TOOLS = {
     "projects.remove": ("POST",
                         lambda a: "/projects/%s/remove" % a["id"],
                         lambda a: {"delete_files": bool(a.get("delete_files"))}),
+    "projects.deregister": ("POST",
+                            lambda a: "/projects/%s/deregister" % a["id"],
+                            None),
     "projects.state": ("GET", lambda a: "/projects/" + a["id"] + "/state",
                        None),
     # one-page console + Issue Radar (WS3 revamp parity)
@@ -62,6 +65,9 @@ TOOLS = {
     "provision.status": ("GET",
                          lambda a: "/projects/" + a["id"] + "/provision",
                          None),
+    "provision.run": ("POST",
+                      lambda a: "/projects/" + a["id"] + "/provision/run",
+                      None),
     # library
     "library.items.list": ("GET", "/library/items", None),
     "library.items.add": ("POST", "/library/items", "raw"),
@@ -120,6 +126,11 @@ TOOL_DESC = {
     "projects.remove": "Remove a project; delete_files=true also wipes the "
                        "local folder (irreversible — explicit instruction "
                        "only).",
+    "projects.deregister": "Take a project out of circulation: removes it "
+                           "from the workbench registry, removes its row "
+                           "from Issue Radar, and retires its crews (records "
+                           "kept on disk, hidden from the crew list). The "
+                           "local folder is never touched.",
     "projects.state": "Live setup status: chips (repo/radar/harnesses) + "
                       "live-verified steps.",
     "projects.console": "The one-page project console in a single fetch: "
@@ -133,8 +144,7 @@ TOOL_DESC = {
                       "Never touches other rows.",
     "projects.verify": "Same as projects.state — everything is live-verified.",
     "setup.status": "Setup steps with live status.",
-    "setup.run": "Run one setup step (git-baseline | radar-onboard | "
-                 "provisioning).",
+    "setup.run": "Run one setup step (git-baseline | radar-onboard).",
     "setup.step.enable": "Enable/disable one setup step.",
     "harness.list": "The harness registry: built-ins + custom harnesses "
                     "(id, name, kind, capabilities, config).",
@@ -149,6 +159,9 @@ TOOL_DESC = {
     "provision.status": "Provisioning detail: configured approach + live "
                        "status (unprovisioned | needs-run | done | failed), "
                        "note, and meta summary when one exists.",
+    "provision.run": "Run the project's configured provisioning approach "
+                     "(config-emit | aidlc | gas-city). Returns {status, "
+                     "note}; gas-city is gated on the live radar check.",
     "library.items.list": "Library items (the six canonical types).",
     "library.items.add": "Add a library item (global — items are never "
                          "per-project).",

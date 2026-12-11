@@ -16,6 +16,8 @@ let savedWizOpen = true; // the Stable importer card starts open until folded aw
 try { savedWizOpen = localStorage.getItem("siwb-wiz-open") !== "0"; } catch {}
 let savedResultsOpen = true; // the import-results card starts open until folded away
 try { savedResultsOpen = localStorage.getItem("siwb-results-open") !== "0"; } catch {}
+let savedStableProjectsOpen = true; // the Stable projects list starts open until folded away
+try { savedStableProjectsOpen = localStorage.getItem("siwb-stable-projects-open") !== "0"; } catch {}
 let savedForemanW = 380;
 try {
   const w = Number(localStorage.getItem("siwb-foreman-width"));
@@ -45,6 +47,8 @@ const state = {
   radarOpen: savedRadarOpen,   // Issue Radar box fold state — persisted in localStorage
   wizOpen: savedWizOpen,       // Stable importer card fold state — persisted in localStorage
   resultsOpen: savedResultsOpen, // import-results card fold state — persisted in localStorage
+  stableProjectsOpen: savedStableProjectsOpen, // Stable projects list fold state — persisted in localStorage
+  stableSel: {},                // Stable projects list: pid -> ticked for deregistration
 };
 let projCache = null;        // last /projects fetch — client-side filter/sort
 let projListEl = null;       // the projects-tab list container
@@ -925,7 +929,147 @@ function stableTab() {
     };
   }
 
-  return h("div", {}, wizDet, resultsDet);
+  return h("div", {}, wizDet, resultsDet, stableProjectsCard());
+}
+
+// --- STABLE: the registered-projects list (deregistration lives here) --------
+// A third fold card on the Stable channel — same pattern as the importer
+// cards (native <details>, summary is the header, fold state in localStorage).
+// The body lists every registered project, one row each, with a checkbox per
+// row (the scanResults multi-select pattern). "Deregister selected" is the
+// polite exit, two-step confirmed (the confirmSlot/confirmRow pattern): each
+// chosen project leaves the workbench registry, its row leaves Issue Radar,
+// and its crews are RETIRED (records kept on disk, hidden from the crew
+// list). Local folders are never touched — the deregister route guarantees
+// that, so the confirmation says so plainly.
+function stableProjectsCard() {
+  const sel = state.stableSel;
+  const summary = h("summary", {},
+    h("span", { class: "tri" }), "Projects");
+  const body = h("div", {}, loading("projects"));
+  const det = h("details", {
+    class: "card foldcard",
+    open: state.stableProjectsOpen ? "" : null,
+  },
+    summary,
+    h("p", { class: "muted" },
+      "Every registered project, one row each. Tick the ones to retire and "
+      + "deregister them: the project leaves the workbench registry and "
+      + "Issue Radar, and its crews are retired (records kept on disk, "
+      + "hidden from the crew list). Local folders are never touched."),
+    body);
+  det.ontoggle = () => {
+    state.stableProjectsOpen = det.open;
+    try {
+      localStorage.setItem("siwb-stable-projects-open", det.open ? "1" : "0");
+    } catch {}
+  };
+  api("/projects")
+    .then((ps) => {
+      summary.append(h("span", { class: "chip dim" },
+        ps.length
+          ? ps.length + (ps.length === 1 ? " project" : " projects")
+          : "none yet"));
+      body.replaceChildren(stableProjectsList(ps, sel));
+    })
+    .catch((e) => body.replaceChildren(
+      errBox("no backend reachable (" + e.message + ") — start the backend "
+        + "(`python backend/main.py --dev`), or in the host check the gateway.")));
+  return det;
+}
+
+function stableProjectsList(ps, sel) {
+  if (!ps.length) {
+    return h("p", { class: "muted" },
+      "no projects registered yet — use the importer above, or create one "
+      + "in the experimental Projects tab.");
+  }
+  const row = (p) => {
+    const cb = h("input", {
+      type: "checkbox", "aria-label": "deregister " + p.name,
+      checked: sel[p.id] ? "" : null,
+      onchange: () => { sel[p.id] = cb.checked; refresh(); },
+    });
+    const enabled = p.steps.filter((s) => s.enabled !== false);
+    const done = enabled.filter((s) => s.status === "done").length;
+    const repo = [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—";
+    return h("tr", {},
+      h("td", {}, cb),
+      h("td", {}, p.name),
+      h("td", { class: "muted" }, p.id),
+      h("td", { class: "muted" }, p.category || "—"),
+      h("td", {}, repo),
+      h("td", {}, h("span",
+        { class: "chip " + (p.radar.registered ? "green" : "dim") },
+        p.radar.registered ? "radar on" : "radar off")),
+      h("td", {}, h("span",
+        { class: "chip " + (enabled.length && done === enabled.length
+            ? "green" : done ? "amber" : "dim") },
+        done + "/" + enabled.length)));
+  };
+  const allBtn = h("button", { class: "ghost", type: "button" }, "select all");
+  allBtn.onclick = () => { for (const p of ps) sel[p.id] = true; refresh(); };
+  const noneBtn = h("button", { class: "ghost", type: "button" },
+    "select none");
+  noneBtn.onclick = () => { for (const p of ps) sel[p.id] = false; refresh(); };
+  const countEl = h("span", { class: "muted" }, "");
+  const dBtn = h("button", {
+    class: "danger", type: "button", disabled: "",
+    title: "removes the projects from the registry and Issue Radar and "
+      + "retires their crews — local folders are never touched",
+  }, "Deregister selected");
+  // local refresh: selection is per-row state, no full re-render needed
+  const refresh = () => {
+    const n = ps.filter((p) => sel[p.id]).length;
+    countEl.textContent = ps.length
+      + " projects · " + n + " selected";
+    if (n) dBtn.removeAttribute("disabled");
+    else dBtn.setAttribute("disabled", "");
+  };
+  // two-step confirmation, the confirmSlot pattern: the consequence is
+  // named (registry + Issue Radar + crew retirement, folders kept) before
+  // anything irreversible happens; cancel just clears the slot.
+  const confirmSlot = h("span", { class: "inlineform" });
+  dBtn.onclick = () => {
+    const chosen = ps.filter((p) => sel[p.id]);
+    confirmSlot.replaceChildren(confirmRow(
+      "deregister " + chosen.length
+        + (chosen.length === 1 ? " project" : " projects") + " ("
+        + chosen.map((p) => p.name).join(", ")
+        + ")? registry + Issue Radar rows go, crews retire, folders stay.",
+      "deregister", async () => {
+        confirmSlot.replaceChildren();
+        dBtn.disabled = true;
+        const notes = [];
+        let ok = 0;
+        for (const p of chosen) {
+          try {
+            const r = await api("/projects/"
+              + encodeURIComponent(p.id) + "/deregister",
+              { method: "POST" });
+            ok += 1;
+            const crew = (r.crews || {}).count || 0;
+            notes.push(p.name + ": " + ((r.radar || {}).note || "radar untouched")
+              + "; " + crew + " crew" + (crew === 1 ? "" : "s") + " retired");
+          } catch (e) { notes.push(p.name + ": " + e.message); }
+        }
+        for (const p of chosen) delete sel[p.id];
+        render();
+        banner(notes.join(" · "), ok === chosen.length ? "ok" : "error");
+      }));
+  };
+  refresh();
+  return h("div", {},
+    h("div", { class: "btnrow", style: "margin:6px 0" },
+      allBtn, noneBtn, countEl, dBtn, confirmSlot),
+    h("div", { class: "tblwrap" },
+      h("table", {},
+        h("tr", {},
+          h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "name"),
+          h("th", { scope: "col" }, "id"), h("th", { scope: "col" }, "category"),
+          h("th", { scope: "col" }, "repo"), h("th", { scope: "col" }, "radar"),
+          h("th", { scope: "col" }, "setup")),
+        ps.map(row))));
 }
 
 // Owner candidates for the per-row dropdown: the settings default owner
@@ -1238,9 +1382,8 @@ function doneSteps(p) {
 }
 
 // "Setup complete" = every ENABLED step is done. A disabled step is an
-// explicit skip (e.g. an unprovisioned project disabling its provisioning
-// step) and must not hold the project hostage forever. A project with no
-// enabled steps is never "complete" — nothing is actually set up.
+// explicit skip and must not hold the project hostage forever. A project
+// with no enabled steps is never "complete" — nothing is actually set up.
 function setupComplete(p) {
   const enabled = p.steps.filter((s) => s.enabled !== false);
   return enabled.length > 0 && enabled.every((s) => s.status === "done");
@@ -2097,7 +2240,7 @@ function configGenerateCard(pid, proj) {
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
 }/**
- * Provisioning: pick the approach, save it on the record, run the step.
+ * Provisioning: pick the approach, save it on the record, run it on demand.
  * The live status comes from the console fetch (c.provision) — no second
  * round-trip; save/run re-render the whole console so nothing goes stale.
  */
@@ -2161,13 +2304,14 @@ function provisionCard(pid, proj, c) {
     } catch (e) { banner(e.message); }
   };
 
-  const runBtn = h("button", { class: "ghost" }, "Run provisioning step");
+  // provisioning is NOT a setup step anymore: this dedicated route runs
+  // the configured approach and returns a single {status, note}.
+  const runBtn = h("button", { class: "ghost" }, "Run provisioning");
   runBtn.onclick = async () => {
     runBtn.disabled = true;
     try {
-      const out = await api(`/projects/${pid}/setup/run`,
-        { method: "POST", body: { step: "provisioning" } });
-      const r = (out || [])[0] || {};
+      const r = await api(`/projects/${pid}/provision/run`,
+        { method: "POST" });
       render();
       banner("provisioning: " + (r.status || "?")
         + (r.note ? " — " + r.note : ""),

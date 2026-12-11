@@ -1,15 +1,21 @@
-"""Issue Radar: one-click registration + crew provisioning.
+"""Issue Radar: one-click registration, crew provisioning, deregistration.
 
-The workbench's writes into Issue Radar's territory are two — both locked,
-additive, idempotent and live-verified, and both mirror Issue Radar's own
-code so a record it writes is one Issue Radar accepts:
+The workbench's writes into Issue Radar's territory are four — all locked,
+idempotent and live-verified, and mirroring Issue Radar's own code so a
+record it writes (or retires) is one Issue Radar accepts:
 
-  1. register     — append the project's repo to Issue Radar's config.json,
+  1. register      — append the project's repo to Issue Radar's config.json,
      mirroring its add_connected_repo row shape. Never edits or reorders
      any other row or top-level config key.
-  2. ensure_crew  — create ONE crew record under the repo's crew store,
+  2. ensure_crew   — create ONE crew record under the repo's crew store,
      mirroring its create_crew (schema 1, its lock files, its c_<8hex> id
      mint, its name-uniqueness rule). Never edits or removes an existing crew.
+  3. unregister    — remove the project's repo row from Issue Radar's
+     config.json (only the matching row; every other row untouched),
+     mirroring register's lock + live-verify discipline.
+  4. retire_crews  — retire the repo's live crew records by setting
+     ``retired_at`` (mirroring Issue Radar's own DELETE /crew — the record
+     stays on disk, hidden from the crew list). Never deletes a record.
 
 Issue Radar discovers crews by walking its connected repos and reading each
 one's crews dir, so a repo connected + a crew record present is exactly what
@@ -291,6 +297,57 @@ def register(doc, owner, repo, lock_timeout=_LOCK_TIMEOUT):
             "permissions_note": perm_note, "note": note}
 
 
+def unregister(owner, repo, lock_timeout=_LOCK_TIMEOUT):
+    """Remove ``owner/repo`` from Issue Radar's registry — the inverse of
+    :func:`register`. Locked read-modify-write under Issue Radar's own
+    config lock; ONLY the matching row is removed, every other row and
+    every other top-level config key untouched. Idempotent: an absent row
+    is reported as ``absent`` (never an error). Live-verified after the
+    write. Unlike register this needs no ``doc``/permissions lookup — a
+    removal writes no permissions. Raises ValueError with a human note on
+    refusal (missing owner/repo, unparsable config, lock timeout)."""
+    owner = (owner or "").strip()
+    repo = (repo or "").strip()
+    if not owner or not repo:
+        raise ValueError("owner and repo are required — set the project's "
+                         "GitHub owner/repo first (Overview → Update)")
+    try:
+        with _config_lock(lock_timeout):
+            cfg = read_config()
+            if cfg is None:
+                raise ValueError("Issue Radar's config.json exists but "
+                                 "can't be parsed — refusing to touch it; "
+                                 "fix it inside Issue Radar first")
+            repos = cfg.get("repos")
+            if repos is None:
+                repos = []
+            if not isinstance(repos, list):
+                raise ValueError("Issue Radar's config.json 'repos' is not "
+                                 "a list — refusing to touch it")
+            kept = [r for r in repos
+                    if not (isinstance(r, dict) and _same_repo(r, owner, repo))]
+            if len(kept) != len(repos):
+                cfg["repos"] = kept
+                _write_config(cfg)
+                action = "removed"
+            else:
+                action = "absent"
+    except LockTimeout as e:
+        raise ValueError(str(e))
+    # live verify: a fresh re-read must NOT show the row (outside the
+    # lock — the write is atomic)
+    rows = connected_rows()
+    verified = not any(_same_repo(r, owner, repo) for r in rows)
+    if not verified:
+        raise ValueError("removed %s/%s from Issue Radar's config but the "
+                         "re-read still shows it — check Issue Radar's "
+                         "data dir" % (owner, repo))
+    note = ("%s/%s is no longer in Issue Radar's registry (%s)"
+            % (owner, repo, action))
+    return {"ok": True, "owner": owner, "repo": repo, "action": action,
+            "verified": True, "note": note}
+
+
 # --- read-only crew discovery ---------------------------------------------------
 
 def _read_crew_records(owner, repo):
@@ -359,8 +416,9 @@ def retired_crew_count(owner, repo):
 
 # --- crew provisioning (mirrors Issue Radar's create_crew) ----------------------
 #
-# The workbench's one write into a repo's crew store is creating ONE crew
-# record so Issue Radar has something to run on that repo. It mirrors
+# The workbench's writes into a repo's crew store are creating ONE crew
+# record (so Issue Radar has something to run on that repo) and retiring
+# the live ones on deregistration (records kept on disk). Creation mirrors
 # Issue Radar's own crew_store_records.create_crew in shape: same schema,
 # same default fields, the same lock files taken in the same order (the
 # repo's _create.lock, then the data-home crew-id-mint.lock inside it), the
@@ -699,3 +757,69 @@ def ensure_crew(owner, repo, preferred_name=""):
     out = create_crew(owner, repo, None)
     out["action"] = "created"
     return out
+
+
+def retire_crews(owner, repo):
+    """Retire the LIVE crew records for owner/repo — mirroring Issue
+    Radar's own DELETE /crew, which RETIRES rather than deletes: each live
+    record gets ``retired_at`` set (the record stays on disk, hidden from
+    the crew list). Locked under the repo's crew-record write lock
+    (_create_lock_path — the same one every crew write takes); no mint
+    lock is needed (no id is minted). Live-verified after the write: a
+    fresh read must show NO live crews for the repo. Idempotent: crews
+    already retired are left alone; a repo with no crews on disk is an
+    honest no-op. Raises ValueError with a human note on refusal. Never
+    deletes a record; never touches another repo's crews."""
+    owner = (owner or "").strip()
+    repo = (repo or "").strip()
+    if not owner or not repo:
+        raise ValueError("owner and repo are required — set the project's "
+                         "GitHub owner/repo first (Overview → Update)")
+    base = _crews_dir(owner, repo)
+    if not os.path.isdir(base):
+        # nothing on disk to retire — honest no-op, no stray artifacts
+        return {"ok": True, "owner": owner, "repo": repo, "retired": [],
+                "count": 0, "verified": True,
+                "note": "no crews on disk for %s/%s — nothing to retire"
+                        % (owner, repo)}
+    retired = []
+    try:
+        with _file_lock(_create_lock_path(owner, repo)):
+            try:
+                names = sorted(os.listdir(base))
+            except OSError:
+                names = []
+            for name in names:
+                if not name.endswith(".json"):
+                    continue
+                cid = name[:-len(".json")]
+                if not CREW_ID_RE.match(cid):
+                    continue
+                path = os.path.join(base, name)
+                try:
+                    with open(path, "r", encoding="utf-8-sig") as f:
+                        rec = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                if rec.get("retired_at"):
+                    continue  # already retired — leave it alone
+                rec["retired_at"] = _now_iso()
+                _atomic_write_json(path, rec)
+                retired.append(rec.get("name") or cid)
+    except LockTimeout as e:
+        raise ValueError(str(e))
+    # live verify: a fresh read must show NO live crews for the repo
+    # (outside the lock — the writes are atomic)
+    live = list_crews(owner, repo)
+    verified = not live
+    if not verified:
+        raise ValueError("retired the crews for %s/%s but the re-read still "
+                         "shows live crews — check Issue Radar's data dir"
+                         % (owner, repo))
+    note = ("retired %d crew%s for %s/%s — record%s kept on disk, hidden "
+            "from the crew list" % (len(retired), "" if len(retired) == 1 else "s",
+                                    owner, repo, "" if len(retired) == 1 else "s"))
+    return {"ok": True, "owner": owner, "repo": repo, "retired": retired,
+            "count": len(retired), "verified": verified, "note": note}

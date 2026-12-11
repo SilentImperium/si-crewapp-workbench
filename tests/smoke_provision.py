@@ -55,17 +55,21 @@ def read(path):
         return f.read()
 
 
-def state(pid):
-    st, body = api.dispatch("GET", "/projects/%s/state" % pid)
+def prov(pid):
+    """The provisioning detail view (GET /provision): approach + live
+    status. Replaces the old /state provisioning-step read — the step
+    itself is gone; provisioning is an optional per-project config."""
+    st, body = api.dispatch("GET", "/projects/%s/provision" % pid)
     assert st == 200, (st, body)
-    return {s["id"]: s for s in body["steps"]}
+    return body
 
 
-def run(pid, step="provisioning"):
-    st, body = api.dispatch("POST", "/projects/%s/setup/run" % pid,
-                            {"step": step})
+def run(pid):
+    """Run the configured approach via its dedicated route (it is no
+    longer a setup-pipeline step). Returns the single {status, note}."""
+    st, body = api.dispatch("POST", "/projects/%s/provision/run" % pid)
     assert st == 200, (st, body)
-    return body[0]
+    return body
 
 
 try:
@@ -77,9 +81,13 @@ try:
                             {"name": "Plain Proj", "path": p_plain})
     check("project created unprovisioned",
           st == 201 and proj["provisioning"] is None, str(proj)[:200])
-    s = state("plain-proj")["provisioning"]
-    check("state: unconfigured -> needs-run",
-          s["status"] == "needs-run" and "no provisioning configured"
+    st, body = api.dispatch("GET", "/projects/plain-proj/state")
+    ids = [s["id"] for s in body.get("steps", [])]
+    check("setup pipeline: no provisioning step",
+          st == 200 and "provisioning" not in ids, str(ids))
+    s = prov("plain-proj")
+    check("detail: unconfigured -> unprovisioned + honest note",
+          s["status"] == "unprovisioned" and "no provisioning configured"
           in (s["note"] or ""), str(s))
     s = run("plain-proj")
     check("run: unconfigured -> same honest note",
@@ -105,8 +113,8 @@ try:
         "provisioning": {"approach": "config-emit"}})
     check("config-emit project created", st == 201
           and proj["provisioning"]["approach"] == "config-emit", str(proj)[:200])
-    s = state("emit-proj")["provisioning"]
-    check("state: not emitted yet",
+    s = prov("emit-proj")
+    check("detail: not emitted yet",
           s["status"] == "needs-run" and "not emitted yet" in s["note"],
           str(s))
     s = run("emit-proj")
@@ -124,14 +132,14 @@ try:
           meta.get("approach") == "config-emit"
           and set(meta.get("files") or {}) == {"AGENTS.md", "mcp.json"},
           str(meta)[:200])
-    s = state("emit-proj")["provisioning"]
-    check("state: live-verified in sync",
+    s = prov("emit-proj")
+    check("detail: live-verified in sync",
           s["status"] == "done" and "in sync" in s["note"], str(s))
 
     # drift: user edits an emitted file
     write(os.path.join(p_emit, "AGENTS.md"), "tampered\n")
-    s = state("emit-proj")["provisioning"]
-    check("state: drift detected (live)",
+    s = prov("emit-proj")
+    check("detail: drift detected (live)",
           s["status"] == "needs-run" and "changed or disappeared" in s["note"],
           str(s))
     s = run("emit-proj")
@@ -144,8 +152,8 @@ try:
     api.dispatch("POST", "/library/items",
                  {"type": "rules", "name": "More",
                   "content": {"inline": "Extra rules."}})
-    s = state("emit-proj")["provisioning"]
-    check("state: config change detected (live)",
+    s = prov("emit-proj")
+    check("detail: config change detected (live)",
           s["status"] == "needs-run" and "config changed" in s["note"],
           str(s))
     s = run("emit-proj")
@@ -172,8 +180,8 @@ try:
         "provisioning": {"approach": "aidlc",
                          "source": {"kind": "path", "path": scaffold}}})
     check("aidlc project created", st == 201, str(proj)[:200])
-    s = state("aidlc-proj")["provisioning"]
-    check("state: scaffold not deployed yet",
+    s = prov("aidlc-proj")
+    check("detail: scaffold not deployed yet",
           s["status"] == "needs-run" and "not deployed yet" in s["note"],
           str(s))
     s = run("aidlc-proj")
@@ -197,8 +205,8 @@ try:
 
     # drift on a deployed file
     write(os.path.join(p_aidlc, ".aidlc", "onboarding.md"), "tampered\n")
-    s = state("aidlc-proj")["provisioning"]
-    check("state: aidlc drift detected (live)",
+    s = prov("aidlc-proj")
+    check("detail: aidlc drift detected (live)",
           s["status"] == "needs-run" and "changed or disappeared" in s["note"],
           str(s))
     s = run("aidlc-proj")
@@ -215,8 +223,8 @@ try:
           s["status"] == "done" and "1 updated" in s["note"], str(s))
     check("updated content on disk",
           "v2" in read(os.path.join(p_aidlc, ".aidlc", "onboarding.md")))
-    s = state("aidlc-proj")["provisioning"]
-    check("state: aidlc in sync after update",
+    s = prov("aidlc-proj")
+    check("detail: aidlc in sync after update",
           s["status"] == "done" and "in sync" in s["note"], str(s))
 
     # aidlc without a source fails cleanly
@@ -278,8 +286,8 @@ try:
     s = run("gt-proj")
     check("run: gc/bd present -> done + rig guidance",
           s["status"] == "done" and "gc rig add" in s["note"], str(s))
-    s = state("gt-proj")["provisioning"]
-    check("state: gas-city live-verified",
+    s = prov("gt-proj")
+    check("detail: gas-city live-verified",
           s["status"] == "done", str(s))
     # radar CONNECTED -> mutually exclusive refusal (live gate)
     reg = os.path.join(CREW_HOME, "apps", "issue-radar", "data")
@@ -287,8 +295,8 @@ try:
     with open(os.path.join(reg, "config.json"), "w", encoding="utf-8") as f:
         json.dump({"repos": [{"owner": "acme", "repo": "gt-repo",
                               "provider": "github"}]}, f)
-    s = state("gt-proj")["provisioning"]
-    check("state: radar-connected -> gas-city refused (live)",
+    s = prov("gt-proj")
+    check("detail: radar-connected -> gas-city refused (live)",
           s["status"] == "failed" and "mutually exclusive" in s["note"],
           str(s))
     s = run("gt-proj")

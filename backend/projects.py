@@ -11,12 +11,10 @@ import subprocess
 import time
 
 import github
-import provision
 
 CODE_REPO_STEPS = [
     ("git-baseline", "git clone with a GitHub origin remote"),
     ("radar-onboard", "live-verify + guide: connected in Issue Radar"),
-    ("provisioning", "provisioning approach (config-emit / aidlc / gas-city)"),
 ]
 
 HARNESS_MARKERS = {
@@ -580,33 +578,6 @@ def verify_radar_step(steps, proj):
     return steps
 
 
-def verify_provisioning_step(steps, store, proj, data_dir=None):
-    """In-place: the provisioning step's DISPLAYED status is verified
-    live (drift detection against the project folder + the live radar
-    gate for gas-city), never the stale stored flag — same contract as
-    verify_git_baseline_step / verify_radar_step."""
-    prov = proj.get("provisioning")
-    for s in steps:
-        if s.get("id") != "provisioning":
-            continue
-        if not prov:
-            s["status"] = "needs-run"
-            s["note"] = provision.unconfigured_note()
-            continue
-        if prov.get("approach") == "gas-city":
-            repo = proj.get("repo") or {}
-            connected = (_radar_check(repo.get("owner"),
-                                     repo.get("repo"))[0] == "done")
-            st, note = provision.check_gas_city(connected)
-        else:
-            try:
-                st, note = provision.check(store.load(), proj, data_dir)
-            except ValueError as e:
-                st, note = "failed", str(e)
-        s["status"], s["note"] = st, note
-    return steps
-
-
 def import_project(store, path):
     report = detect(path)
     if report.get("error"):
@@ -826,10 +797,8 @@ def _plan_steps(report, radar_connected=False):
     for sid, nm in CODE_REPO_STEPS:
         if sid == "git-baseline":
             st = "done" if report["github_remote"] else "needs-run"
-        elif sid == "radar-onboard":
+        else:  # radar-onboard
             st = "done" if radar_connected else "needs-run"
-        else:
-            st = "needs-run"
         out.append({"id": sid, "name": nm, "status": st})
     return out
 
@@ -859,10 +828,8 @@ def project_state(project):
             "updated": project.get("updated")}
 
 
-def run_step(store, pid, step_id=None, data_dir=None):
-    """Run one (or all) enabled setup steps; idempotent, updates status.
-    ``data_dir`` is the workbench data dir (file-content library items
-    resolve against it during config-emit)."""
+def run_step(store, pid, step_id=None):
+    """Run one (or all) enabled setup steps; idempotent, updates status."""
 
     def mut(doc):
         proj = doc["projects"].get(pid)
@@ -966,25 +933,6 @@ def run_step(store, pid, step_id=None, data_dir=None):
                 status, note = _radar_check(repo.get("owner"),
                                             repo.get("repo"))
                 s["status"], s["note"] = status, note
-            elif s["id"] == "provisioning":
-                # optional per-project configuration:
-                # null = unprovisioned (say so honestly); otherwise run
-                # the configured approach. gas-city is gated on the live
-                # radar check first — the two orchestration models are
-                # mutually exclusive.
-                prov = proj.get("provisioning")
-                if not prov:
-                    s["status"] = "needs-run"
-                    s["note"] = provision.unconfigured_note()
-                elif prov.get("approach") == "gas-city":
-                    repo = proj.get("repo") or {}
-                    connected = (_radar_check(repo.get("owner"),
-                                             repo.get("repo"))[0] == "done")
-                    st, note = provision.check_gas_city(connected)
-                    s["status"], s["note"] = st, note
-                else:
-                    st, note = provision.run(doc, proj, data_dir)
-                    s["status"], s["note"] = st, note
             else:
                 s["status"] = "failed"
                 s["note"] = "unknown step: %s" % s["id"]

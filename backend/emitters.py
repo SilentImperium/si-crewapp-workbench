@@ -595,14 +595,6 @@ def generate_run(store, data_dir, project, harnesses=None):
         committed = (c.returncode == 0)
         commit_note = None if committed else (
             "commit failed: %s" % (c.stderr or c.stdout).strip()[:200])
-    # mark the provisioning step done
-    def mut(doc):
-        for s in doc["projects"][project]["steps"]:
-            if s["id"] == "provisioning":
-                s["status"] = "done"
-                s["note"] = None
-        return True
-    store.save(mut)
     note = None
     if not os.path.exists(os.path.join(root, ".git")):
         note = "not a git repo — files written, uncommitted"

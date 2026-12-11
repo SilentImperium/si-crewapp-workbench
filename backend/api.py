@@ -67,15 +67,18 @@ def init(data_dir):
             gh.pop(key, None)
         for proj in (doc.get("projects") or {}).values():
             proj.pop("ledger", None)
+            # provisioning-step-removal migration: the setup pipeline no
+            # longer carries a provisioning step — provisioning is an
+            # OPTIONAL per-project CONFIG (proj["provisioning"]) run from
+            # its own card + the /provision/run route. Strip any stored
+            # provisioning step from old stores (the config block below
+            # is untouched). ledger-init was removed earlier; drop both.
             steps = [s for s in proj.get("steps", [])
-                     if s.get("id") != "ledger-init"]
+                     if s.get("id") not in ("ledger-init", "provisioning")]
             for s in steps:
                 if s.get("id") == "radar-onboard":
                     s["name"] = next(nm for sid, nm in projects.CODE_REPO_STEPS
                                      if sid == "radar-onboard")
-                elif s.get("id") == "provisioning":
-                    s["name"] = next(nm for sid, nm in projects.CODE_REPO_STEPS
-                                     if sid == "provisioning")
             proj["steps"] = steps
             # gas-city migration: Gas Town is redundant — Gas City (gc/bd,
             # beads) supersedes it. Rename the approach on existing records
@@ -307,8 +310,6 @@ def _route(method, path, body=None):
         st = projects.project_state(proj)
         projects.verify_git_baseline_step(st["steps"], _STORE, proj)
         projects.verify_radar_step(st["steps"], proj)
-        projects.verify_provisioning_step(st["steps"], _STORE, proj,
-                                          _DATA_DIR)
         return 200, st
     if p.startswith("/projects/") and p.endswith("/setup"):
         pid = p[len("/projects/"):-len("/setup")]
@@ -318,13 +319,12 @@ def _route(method, path, body=None):
         out = [dict(s) for s in proj["steps"]]
         projects.verify_git_baseline_step(out, _STORE, proj)
         projects.verify_radar_step(out, proj)
-        projects.verify_provisioning_step(out, _STORE, proj, _DATA_DIR)
         return 200, out
     if p.startswith("/projects/") and p.endswith("/setup/run") and m == "POST":
         pid = p[len("/projects/"):-len("/setup/run")]
         step = (body or {}).get("step")
         try:
-            return 200, projects.run_step(_STORE, pid, step, _DATA_DIR)
+            return 200, projects.run_step(_STORE, pid, step)
         except ValueError as e:
             return 404, {"error": str(e)}
     if p.startswith("/projects/") and p.endswith("/setup/enable") and m == "POST":
@@ -361,6 +361,37 @@ def _route(method, path, body=None):
                                            repo.get("repo"))[0] == "done")
         return 200, provision.status_detail(_STORE.load(), proj, _DATA_DIR,
                                             connected)
+    if p.startswith("/projects/") and p.endswith("/provision/run") and m == "POST":
+        # provisioning is NOT a setup step anymore — it is an optional
+        # per-project config, and this dedicated route runs it. Same
+        # contract the old pipeline step had: null config = honest
+        # unprovisioned note; gas-city gated on the LIVE radar check;
+        # otherwise provision.run inside the store mutate (doc-based).
+        pid = p[len("/projects/"):-len("/provision/run")]
+
+        def mut(doc):
+            proj = doc["projects"].get(pid)
+            if not proj:
+                raise ValueError("no such project: %s" % pid)
+            prov = proj.get("provisioning")
+            if not prov:
+                return {"status": "needs-run",
+                        "note": provision.unconfigured_note()}
+            if prov.get("approach") == "gas-city":
+                repo = proj.get("repo") or {}
+                connected = (projects._radar_check(repo.get("owner"),
+                                                   repo.get("repo"))[0]
+                             == "done")
+                st, note = provision.check_gas_city(connected)
+            else:
+                st, note = provision.run(doc, proj, _DATA_DIR)
+            proj["updated"] = time.strftime(
+                "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            return {"status": st, "note": note}
+        try:
+            return 200, _STORE.save(mut)
+        except ValueError as e:
+            return 404, {"error": str(e)}
     if p.startswith("/projects/") and p.endswith("/radar/register") and m == "POST":
         # the one-click "hey it's in issue radar now AND a crew will work
         # it": a locked, additive read-modify-write of Issue Radar's
@@ -419,8 +450,6 @@ def _route(method, path, body=None):
         st = projects.project_state(proj)
         projects.verify_git_baseline_step(st["steps"], _STORE, proj)
         projects.verify_radar_step(st["steps"], proj)
-        projects.verify_provisioning_step(st["steps"], _STORE, proj,
-                                          _DATA_DIR)
         path = (proj.get("path") or "").strip()
         rows = radar.connected_rows()
         entry = projects._radar_entry(rows, owner, name)
@@ -472,6 +501,45 @@ def _route(method, path, body=None):
             return 404, {"error": "no such project: %s" % pid}
         except ValueError as e:
             return 400, {"error": str(e)}
+    if p.startswith("/projects/") and p.endswith("/deregister") and m == "POST":
+        # Deregister: take a project OUT of circulation for good. Three
+        # things happen, each reported honestly:
+        #   1. the repo row is removed from Issue Radar's registry
+        #      (radar.unregister — only the matching row);
+        #   2. the repo's live crews are RETIRED (radar.retire_crews —
+        #      retired_at set, record kept on disk, mirroring Issue
+        #      Radar's own DELETE /crew);
+        #   3. the workbench registry record is dropped (the local folder
+        #      is NEVER touched).
+        # The radar writes run OUTSIDE the store lock (radar's own locks;
+        # the store lock is not reentrant), then the store record goes.
+        pid = p[len("/projects/"):-len("/deregister")]
+        proj = _STORE.load()["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        repo = proj.get("repo") or {}
+        owner, name = repo.get("owner"), repo.get("repo")
+        out = {"project": pid, "name": proj.get("name"), "radar": None,
+               "crews": None, "removed": None, "notes": []}
+        if owner and name:
+            try:
+                out["radar"] = radar.unregister(owner, name)
+            except ValueError as e:
+                out["notes"].append("Issue Radar: " + str(e))
+            try:
+                out["crews"] = radar.retire_crews(owner, name)
+            except ValueError as e:
+                out["notes"].append("crews: " + str(e))
+        else:
+            out["notes"].append("no owner/repo on the record — nothing to "
+                                "remove from Issue Radar")
+        try:
+            out["removed"] = projects.remove_project(_STORE, pid, False)
+        except KeyError:
+            return 404, {"error": "no such project: %s" % pid}
+        except ValueError as e:
+            out["notes"].append("registry: " + str(e))
+        return 200, out
     if p.startswith("/projects/"):
         pid = p[len("/projects/"):]
         proj = _STORE.load()["projects"].get(pid)

@@ -1,8 +1,8 @@
 """Smoke test: WS-E agent surfaces — the MCP tool table (hand-rolled
 JSON-RPC 2.0) and the foreman's _execute route mapping, both driving the
 same api.dispatch the UI/forms use. Locks the harness.* / provision.* /
-projects.update / projects.remove / projects.console / radar.register
-tools and their argument contracts.
+projects.update / projects.remove / projects.deregister / projects.console /
+radar.register tools and their argument contracts.
 
 Run from repo root:  python tests/smoke_mcpforeman.py
 """
@@ -23,6 +23,7 @@ os.environ["KIROCREW_HOME"] = CREW_HOME
 import api      # noqa: E402
 import foreman  # noqa: E402
 import mcp      # noqa: E402
+import radar    # noqa: E402
 
 DATA = tempfile.mkdtemp(prefix="siwb-mcp-data-")
 WORK = tempfile.mkdtemp(prefix="siwb-mcp-work-")
@@ -72,9 +73,10 @@ check("initialize: server info",
 
 res = rpc("tools/list")
 names = [t["name"] for t in res["result"]["tools"]]
-for need in ("projects.update", "projects.remove", "harness.list",
+for need in ("projects.update", "projects.remove", "projects.deregister",
+             "harness.list",
              "harness.get", "harness.add", "harness.update",
-             "harness.delete", "provision.status"):
+             "harness.delete", "provision.status", "provision.run"):
     check("tools/list has %s" % need, need in names)
 check("every tool has a real description",
       all(t["description"] and not t["description"].startswith("si-workbench tool:")
@@ -151,6 +153,15 @@ err, payload = call("provision.status", {"id": pid})
 check("provision.status after un-provision: unprovisioned",
       not err and payload.get("status") == "unprovisioned",
       json.dumps(payload)[:160])
+err, payload = call("provision.run", {"id": pid})
+check("provision.run unconfigured: honest needs-run",
+      not err and payload.get("status") == "needs-run"
+      and "no provisioning configured" in (payload.get("note") or ""),
+      json.dumps(payload)[:200])
+err, payload = call("provision.run", {})
+check("provision.run without id: bad arguments, no crash", err
+      and "bad arguments" in payload.get("error", ""),
+      json.dumps(payload)[:120])
 
 # --- MCP: projects.remove (throwaway project) ---------------------------------------
 st, throw = api.dispatch("POST", "/projects", {"name": "Throwaway"})
@@ -158,6 +169,31 @@ err, payload = call("projects.remove", {"id": throw["id"]})
 check("projects.remove: ok", not err, json.dumps(payload)[:160])
 st, _ = api.dispatch("GET", "/projects/" + throw["id"])
 check("removed project is gone (404)", st == 404, str(st))
+
+# --- MCP: projects.deregister — the polite exit (registry + radar + crews) --------
+st, throw2 = api.dispatch("POST", "/projects",
+                          {"name": "Throwaway 2", "owner": "acme",
+                           "repo": "throwaway2"})
+check("deregister fixture created", st == 201, str(st))
+err, payload = call("radar.register", {"id": throw2["id"]})
+check("deregister fixture: registered in Issue Radar",
+      not err and payload.get("ok") and payload.get("verified") is True,
+      json.dumps(payload)[:160])
+err, payload = call("projects.deregister", {"id": throw2["id"]})
+check("projects.deregister: ok + radar row removed",
+      not err and (payload.get("radar") or {}).get("action") == "removed",
+      json.dumps(payload)[:200])
+check("deregister: crews retired, records kept on disk",
+      not err and radar.retired_crew_count("acme", "throwaway2") >= 1
+      and not radar.list_crews("acme", "throwaway2"),
+      json.dumps(payload)[:200])
+check("deregister: repo row gone from Issue Radar",
+      not any(r.get("owner") == "acme" and r.get("repo") == "throwaway2"
+              for r in radar.connected_rows()))
+st, _ = api.dispatch("GET", "/projects/" + throw2["id"])
+check("deregistered project is gone (404)", st == 404, str(st))
+err, payload = call("projects.deregister", {"id": "no-such-project"})
+check("projects.deregister unknown project: isError (404)", err)
 
 # --- MCP: projects.console + radar.register (WS3 revamp parity) -------------------
 st, _ = api.dispatch("POST", "/projects/%s/update" % pid,
@@ -211,6 +247,13 @@ check("foreman get_provision: 200", st == 200
       and payload.get("status") == "unprovisioned", str(st))
 st, payload = fx("get_provision", {})
 check("foreman get_provision without project: 400", st == 400, str(st))
+st, payload = fx("run_provision", {"project": pid})
+check("foreman run_provision: 200 honest needs-run", st == 200
+      and payload.get("status") == "needs-run"
+      and "no provisioning configured" in (payload.get("note") or ""),
+      "%s %s" % (st, json.dumps(payload)[:160]))
+st, payload = fx("run_provision", {})
+check("foreman run_provision without project: 400", st == 400, str(st))
 
 st, payload = fx("update_project", {"project": pid,
                                     "harnesses": ["codex"]})
@@ -223,6 +266,17 @@ check("foreman update_project provisioning null passes through",
       "%s %s" % (st, json.dumps(payload)[:120]))
 st, payload = fx("update_project", {"project": pid})
 check("foreman update_project with nothing: 400", st == 400, str(st))
+
+st, throw3 = api.dispatch("POST", "/projects", {"name": "Throwaway 3"})
+st2, payload = fx("deregister_project", {"project": throw3["id"]})
+check("foreman deregister_project: 200, registry record dropped",
+      st2 == 200 and (payload.get("removed") or {}).get("removed")
+      == throw3["id"],
+      "%s %s" % (st2, json.dumps(payload)[:160]))
+st, _ = api.dispatch("GET", "/projects/" + throw3["id"])
+check("foreman-deregistered project is gone (404)", st == 404, str(st))
+st, payload = fx("deregister_project", {})
+check("foreman deregister_project without project: 400", st == 400, str(st))
 
 st, payload = fx("list_loadouts", {})
 check("foreman list_loadouts: 200 with core",

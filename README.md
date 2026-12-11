@@ -9,7 +9,7 @@ The single, project-oriented interface for Kiro Crew. Start in
 | Path | What |
 |---|---|
 | `app.json` | Kiro Crew app manifest (menu icon, UI entry, backend entry, proxy) |
-| `ui/index.mjs` | two-channel shell — **Stable** (Issue Radar Project Importer wizard) and **Experimental** (opt-in: Projects · Library · Settings + harness manager + foreman); zero deps |
+| `ui/index.mjs` | two-channel shell — **Stable** (Issue Radar Project Importer wizard + a collapsible project list with multi-select deregistration) and **Experimental** (opt-in: Projects · Library · Settings + harness manager + foreman); zero deps |
 | `backend/main.py` | entry point: `--dev` (127.0.0.1 http) or `--gateway` (stdin/stdout, HMAC) |
 | `backend/api.py` | route table + handlers (pure functions over the store) |
 | `backend/projects.py` | project registry, import detection, setup pipeline, live Issue Radar verify |
@@ -19,8 +19,8 @@ The single, project-oriented interface for Kiro Crew. Start in
 | `backend/libraryrepo.py` | the library as a created project: git repo, commit + push versioning |
 | `backend/harnesses.py` | custom harness CRUD (workbench config, not library; built-in ids unshadowable) |
 | `backend/emitters.py` | harness registry (built-ins + custom), per-harness emitters, plan/preview/run |
-| `backend/provision.py` | optional per-project provisioning: config-emit / aidlc / gas-city + live drift detection |
-| `backend/radar.py` | Issue Radar: one-click register (locked, additive, live-verified) + read-only crew discovery |
+| `backend/provision.py` | optional per-project provisioning (run on demand, not a setup step): config-emit / aidlc / gas-city + live drift detection |
+| `backend/radar.py` | Issue Radar: one-click register / deregister (locked, additive, live-verified) + crew create / retire + read-only discovery |
 | `backend/intel.py` | project intel: bounded inventory + ecosystem detection (AIDLC / beads / Gas City) |
 | `backend/foreman.py` | chat-driven operator: tool-calling loop over the route table |
 | `backend/mcp.py` | Foreman MCP: hand-rolled JSON-RPC 2.0 over NDJSON stdio (WS3) |
@@ -28,8 +28,8 @@ The single, project-oriented interface for Kiro Crew. Start in
 
 ## Channels: Stable vs Experimental
 
-The app opens on the **Stable** channel. Its one feature is the **Issue
-Radar Project Importer** wizard (`GET /projects/scan` +
+The app opens on the **Stable** channel. Its headline feature is the
+**Issue Radar Project Importer** wizard (`GET /projects/scan` +
 `POST /projects/bulk-import`): point it at a parent folder, it enumerates
 the subfolders, you pick the ones to import, and each selected folder is
 registered in the project registry, **categorised** (by the parent folder's
@@ -39,6 +39,15 @@ per project (a seeded rotation over Issue Radar's name pool keyed on
 `owner/repo`, so a bulk import never stands up a fleet of identically
 named crews, and re-runs stay deterministic). Re-running is idempotent —
 an existing project is updated in place, never duplicated.
+
+Beneath the wizard, a collapsible **project list** shows every registered
+project as a compact checkbox table. Select one or more and hit
+**Deregister selected** for the polite exit: the repo's row is removed from
+Issue Radar's registry, its live crews are **retired** (the record is kept
+on disk, hidden from the crew list — mirroring Issue Radar's own
+`DELETE /crew`), and the workbench registry record is dropped. The local
+folder is never touched. Each step reports honestly — a missing owner/repo
+or an absent radar row is noted, never guessed.
 
 Owner is per row: a folder with a git origin is **reported as found** and
 never touched; a folder without one gets an **owner dropdown** (settings
@@ -54,13 +63,13 @@ gated behind **two** switches: the `settings.experimental` master toggle
 toggle off the app has no Experimental tab at all and opens straight on
 Stable.
 
-**Cards fold away** — on the Stable channel the importer card and the
-import-results card, and in the project console the Issue Radar box:
-native `<details>` whose summary keeps the title and its status chips
-visible when folded away; the fold state persists in `localStorage`
-(`siwb-wiz-open`, `siwb-results-open`, `siwb-radar-open`), like the
-foreman panel. A fresh import re-opens the results card even if it had
-been folded away.
+**Cards fold away** — on the Stable channel the importer card, the
+import-results card, and the project list, and in the project console the
+Issue Radar box: native `<details>` whose summary keeps the title and its
+status chips visible when folded away; the fold state persists in
+`localStorage` (`siwb-wiz-open`, `siwb-results-open`,
+`siwb-stable-projects-open`, `siwb-radar-open`), like the foreman panel. A
+fresh import re-opens the results card even if it had been folded away.
 
 ## Dev
 
@@ -89,19 +98,20 @@ harnesses (built-ins + custom harnesses in a registry — the UI and agents
 never hardcode them) and optionally its provisioning: `config-emit`
 (emit the harness config into the project), `aidlc` (deploy a scaffold
 from a per-project git/path source), or `gas-city` (guidance only, and
-only while NOT Issue Radar-connected). `null` provisioning =
-unprovisioned; the approach can be changed at any time. Everything
-provisioning- or setup-related is **live-verified** (hash drift
-detection, live radar registry) — a stored "done" never goes stale
-green.
+only while NOT Issue Radar-connected). Provisioning is an **optional
+per-project configuration you run on demand** — it is not a setup-pipeline
+step. `null` provisioning = unprovisioned; the approach can be changed at
+any time. Everything provisioning- or setup-related is **live-verified**
+(hash drift detection, live radar registry) — a stored "done" never goes
+stale green.
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
 watching the repos (the workbench reads Issue Radar's registry live to
-verify a project's connection; its one write is one-click repo
-registration — locked, additive, live-verified). The Stable importer, the
-Experimental channel (Projects/Library/Settings tabs, project Config
-sub-tab, Settings harness manager), the MCP server, and the Foreman all
-drive one route table.
+verify a project's connection; its writes — repo registration, repo
+removal on deregistration, and crew create/retire — are all locked and
+live-verified). The Stable importer, the Experimental channel (Projects/
+Library/Settings tabs, project Config sub-tab, Settings harness manager),
+the MCP server, and the Foreman all drive one route table.
 
 Remaining: real-mode PKCE token exchange (needs a GitHub OAuth App client
 id in `settings.github.client_id`).
