@@ -1309,7 +1309,9 @@ function scanResults(wiz) {
     const cb = h("input", {
       type: "checkbox", "aria-label": "import " + it.name,
       checked: wiz.sel[it.path] ? "" : null,
-      onchange: () => { wiz.sel[it.path] = cb.checked; },
+      // refresh is declared further down — the handler only runs after
+      // scanResults has finished building, so the binding is live
+      onchange: () => { wiz.sel[it.path] = cb.checked; refresh(); },
     });
     // Owner: a git origin is the truth — report it, never offer to
     // override it. No git remote -> the per-row dropdown (settings
@@ -1354,14 +1356,29 @@ function scanResults(wiz) {
   const allBtn = h("button", { class: "ghost", type: "button" }, "select all");
   allBtn.onclick = () => {
     for (const it of items) if (!it.imported) wiz.sel[it.path] = true;
-    render();
+    refresh();
   };
   const noneBtn = h("button", { class: "ghost", type: "button" }, "select none");
   noneBtn.onclick = () => {
     for (const it of items) wiz.sel[it.path] = false;
-    render();
+    refresh();
   };
-  const nSel = items.filter((it) => wiz.sel[it.path]).length;
+  const countEl = h("span", { class: "muted" }, "");
+  const importBtn = h("button", {
+    type: "button", disabled: wiz.busy ? "" : null,
+  }, "");
+  importBtn.onclick = doImport;
+  // local refresh: selection is per-row state, no full re-render needed —
+  // the count and the import button's label track wiz.sel live (the
+  // stableProjectsList pattern)
+  const refresh = () => {
+    const n = items.filter((it) => wiz.sel[it.path]).length;
+    countEl.textContent = items.length + " subfolder"
+      + (items.length === 1 ? "" : "s") + " · " + n + " selected";
+    importBtn.textContent = wiz.busy
+      ? "importing…" : "Import " + n + " selected";
+  };
+  refresh();
 
   const catInput = h("input", {
     type: "text", value: wiz.cat, "aria-label": "category",
@@ -1372,16 +1389,10 @@ function scanResults(wiz) {
     checked: wiz.createRepos ? "" : null,
     onchange: (e) => { wiz.createRepos = e.target.checked; },
   });
-  const importBtn = h("button", {
-    type: "button", disabled: wiz.busy ? "" : null,
-  }, wiz.busy ? "importing…" : "Import " + nSel + " selected");
-  importBtn.onclick = doImport;
 
   return h("div", {},
     h("div", { class: "btnrow", style: "margin:6px 0" }, allBtn, noneBtn,
-      h("span", { class: "muted" },
-        items.length + " subfolder" + (items.length === 1 ? "" : "s") +
-        " · " + nSel + " selected")),
+      countEl),
     h("div", { class: "tblwrap" },
       h("table", {},
         h("tr", {},
