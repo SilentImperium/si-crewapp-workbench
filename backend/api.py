@@ -24,6 +24,8 @@ import intel
 import radar
 import workflow
 import foreman
+import fsbrowse
+import launcher
 from store import Store
 
 _STORE = None
@@ -491,6 +493,74 @@ def _route(method, path, body=None):
             "provision": provision.status_detail(doc, proj, _DATA_DIR,
                                                  connected),
         }
+
+    # --- project view operations: guarded quick-open -------------------------
+    # POST /projects/<pid>/open {action: explorer|terminal|harness,
+    # harness?} — fixed command shapes (launcher.plan) against the
+    # project's OWN folder on disk. Nothing else is ever spawned, and
+    # the token-free paths mean no credential can leak through here.
+    if p.startswith("/projects/") and p.endswith("/open") and m == "POST":
+        pid = p[len("/projects/"):-len("/open")]
+        doc = _STORE.load()
+        proj = doc["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        action = (body or {}).get("action")
+        path = (proj.get("path") or "").strip()
+        if not path:
+            return 400, {"error": "no folder set on the record — add "
+                                  "one in Update record first"}
+        if not os.path.isdir(path):
+            return 400, {"error": "folder is not on disk: %s" % path}
+        try:
+            candidates = launcher.plan(
+                path, action, doc, (body or {}).get("harness"))
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        try:
+            cmd = launcher.run(candidates, cwd=path)
+        except OSError as e:
+            return 500, {"error": "launch failed: %s" % e}
+        return 200, {"launched": action, "command": cmd, "cwd": path}
+
+    # GET /launch/targets — the harnesses the quick-open row may offer
+    # (built-ins with a known CLI + custom harnesses with a command).
+    if p == "/launch/targets" and m == "GET":
+        return 200, {"harnesses": launcher.launch_targets(_STORE.load())}
+
+    # --- bounded file browsing (read-only) ------------------------------------
+    # GET /projects/<pid>/tree?sub=<rel>  — one directory listing
+    # GET /projects/<pid>/file?sub=<rel>  — one size-capped text preview
+    # fsbrowse enforces containment; the routes only add the record gate.
+    if p.startswith("/projects/") and p.endswith("/tree") and m == "GET":
+        pid = p[len("/projects/"):-len("/tree")]
+        doc = _STORE.load()
+        proj = doc["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        path = (proj.get("path") or "").strip()
+        if not path or not os.path.isdir(path):
+            return 400, {"error": "project folder is not set or not "
+                                  "on disk — set it in Update record"}
+        try:
+            return 200, fsbrowse.list_dir(path, (q.get("sub") or [""])[0])
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    if p.startswith("/projects/") and p.endswith("/file") and m == "GET":
+        pid = p[len("/projects/"):-len("/file")]
+        doc = _STORE.load()
+        proj = doc["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        path = (proj.get("path") or "").strip()
+        if not path or not os.path.isdir(path):
+            return 400, {"error": "project folder is not set or not "
+                                  "on disk — set it in Update record"}
+        try:
+            return 200, fsbrowse.read_text(path, (q.get("sub") or [""])[0])
+        except ValueError as e:
+            return 400, {"error": str(e)}
+
     if p.startswith("/projects/") and p.endswith("/update") and m == "POST":
         pid = p[len("/projects/"):-len("/update")]
         try:

@@ -1215,7 +1215,12 @@ function stableProjectsList(ps, sel) {
 // the Experimental console (which keeps its own cards untouched). The
 // first card is the Project Setup Health Check Dashboard: collapsed by
 // default while every check is green, open when anything needs attention.
-// Further Stable-appropriate cards can join the grid below it.
+// Once a project is set up properly the view answers the operations
+// questions instead: where does this live (identity & location), what do
+// I do with it now (open & verify — GitHub, Explorer, terminal, a harness
+// — plus the bounded file browser), and is the machinery running (Issue
+// Radar + crews). The loadout/generation and provisioning cards are the
+// shipped Experimental-console cards, reused as-is.
 function openStableProject(id) {
   state.stableProject = id;
   render();
@@ -1250,10 +1255,233 @@ function stableProjectView(pid) {
               reg ? "radar on" : "radar off"),
             h("span", { class: "pid" }, pid))),
         h("div", { class: "cgrid" },
-          healthDashboard(named, pid, c)));
+          healthDashboard(named, pid, c),
+          identityCard(proj, c),
+          quickOpenCard(pid, proj),
+          radarCard(pid, c),
+          configGenerateCard(pid, proj),
+          provisionCard(pid, proj, c),
+          fileBrowserCard(pid)));
     })
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
+}
+
+/** Identity & location: the at-a-glance facts about WHERE this project
+ *  lives — record fields plus the live on-disk detection from the console
+ *  fetch. Read-only; every fact names its source (record vs disk). */
+function identityCard(proj, c) {
+  const d = c.detect || {};
+  const repo = proj.repo || {};
+  const gh = repo.owner && repo.repo ? repo.owner + "/" + repo.repo : "";
+  const detOnDisk = d.harnesses
+    ? Object.entries(d.harnesses).filter(([, on]) => on).map(([n]) => n)
+    : [];
+  const kv = (k, v) => h("div", { class: "kv" },
+    h("span", { class: "k" }, k), h("span", { class: "v" }, v));
+  return h("div", { class: "card" },
+    h("h3", {}, "Identity & location"),
+    kv("name", proj.name || proj.id),
+    kv("id", h("code", {}, proj.id)),
+    kv("category", proj.category
+      ? proj.category : h("span", { class: "muted" }, "uncategorised")),
+    kv("github", gh ? h("code", {}, gh)
+      : h("span", { class: "muted" }, "not set on the record")),
+    kv("baseline", repo.baseline || h("span", { class: "muted" }, "?")),
+    kv("folder", proj.path ? h("code", {}, proj.path)
+      : h("span", { class: "muted" }, "not set — add one in Update record")),
+    kv("on disk", !proj.path
+      ? h("span", { class: "muted" }, "—")
+      : d.error
+        ? h("span", { class: "chip amber" }, "check failed")
+        : d.is_git
+          ? h("span", { class: "chip green" }, "git repo")
+          : h("span", { class: "chip amber" }, "not git"),
+      d.marker ? h("span", { class: "chip green" }, " workbench marker")
+        : null),
+    kv("harnesses", (proj.harnesses || []).length
+      ? proj.harnesses.map((x) => h("span", { class: "chip dim" }, x))
+      : h("span", { class: "muted" },
+          "none selected (generation falls back to universal)"),
+      detOnDisk.length
+        ? h("span", { class: "muted" },
+            " — detected on disk: " + detOnDisk.join(", "))
+        : null));
+}
+
+/** Open & verify: the daily moves on a set-up project. GitHub (the repo
+ *  URL), Explorer, terminal, and one button per launchable harness —
+ *  all guarded backend actions against this project's own folder
+ *  (POST /projects/<pid>/open; the backend refuses anything else).
+ *  Re-verify re-renders: the console fetch live-verifies git + radar
+ *  server-side, so the chips never go stale-green. */
+function quickOpenCard(pid, proj) {
+  const card = h("div", { class: "card" }, loading("open targets"));
+  const repo = proj.repo || {};
+  const ghUrl = repo.owner && repo.repo
+    ? "https://github.com/" + repo.owner + "/" + repo.repo : null;
+  const opener = (label, action, harness, title) => {
+    const b = h("button", { title: title || null }, label);
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const out = await api("/projects/" + pid + "/open", {
+          method: "POST",
+          body: harness ? { action, harness } : { action },
+        });
+        banner(out.launched + " → " + out.command.join(" "), "ok");
+      } catch (e) { banner(e.message); }
+      b.disabled = false;
+    };
+    return b;
+  };
+  api("/launch/targets").catch(() => null).then((targets) => {
+    const btns = [];
+    if (ghUrl) {
+      const gb = h("button", {}, "Open on GitHub");
+      gb.onclick = () => window.open(ghUrl, "_blank", "noopener");
+      btns.push(gb);
+    } else {
+      btns.push(h("span", { class: "muted" },
+        "no owner/repo on the record — GitHub link unavailable"));
+    }
+    btns.push(opener("Open in Explorer", "explorer"),
+      opener("Open in terminal", "terminal"));
+    const rb = h("button", { class: "ghost" }, "Re-verify");
+    rb.title = "re-fetch the console — the git + radar checks are "
+      + "live-verified server-side";
+    rb.onclick = () => render();
+    btns.push(rb);
+    const hRow = targets && targets.harnesses && targets.harnesses.length
+      ? h("div", { class: "btnrow" },
+          h("span", { class: "muted" }, "open with a harness:"),
+          targets.harnesses.map((t) =>
+            opener(t.name, "harness", t.id, t.command || null)))
+      : null;
+    card.replaceChildren(
+      h("h3", {}, "Open & verify"),
+      h("p", { class: "muted" },
+        "Guarded actions on this project's own folder: the backend only "
+        + "ever launches fixed command shapes against the registered "
+        + "path — nothing else."),
+      h("div", { class: "btnrow" }, btns),
+      hRow);
+  }).catch((e) => card.replaceChildren(errBox(e.message)));
+  return card;
+}
+
+/** Project files: the bounded, read-only browser. A fold card (house
+ *  pattern) — the listing is fetched on first open only, and every
+ *  request stays inside the project folder (fsbrowse enforces it). */
+function fileBrowserCard(pid) {
+  const body = h("div", {});
+  const det = h("details", { class: "card foldcard" },
+    h("summary", {}, h("span", { class: "tri" }), "Project files"),
+    body);
+  let built = false;
+  det.ontoggle = () => {
+    if (det.open && !built) {
+      built = true;
+      body.replaceChildren(fileBrowser(pid));
+    }
+  };
+  return det;
+}
+
+function fileBrowser(pid) {
+  let cur = "";                       // the relative dir on display
+  const crumb = h("div", { class: "btnrow" });
+  const listBox = h("div", {});
+  const prevBox = h("div", {});
+  const joinRel = (name) => cur ? cur + "/" + name : name;
+  const upRel = () => cur.split("/").slice(0, -1).join("/");
+
+  const openFile = async (rel) => {
+    prevBox.replaceChildren(loading("preview"));
+    try {
+      const f = await api("/projects/" + pid + "/file?sub="
+        + encodeURIComponent(rel));
+      prevBox.replaceChildren(
+        h("h4", {}, f.path),
+        h("p", { class: "muted" },
+          f.size + " bytes" + (f.truncated ? " — showing the first 64 KiB"
+            : "")),
+        h("pre", {
+          style: "max-height:320px;overflow:auto;margin:0;"
+            + "background:var(--panel2);padding:8px;border-radius:6px;"
+            + "font-size:12px;white-space:pre-wrap",
+        }, f.text));
+    } catch (e) { prevBox.replaceChildren(errBox(e.message)); }
+  };
+
+  const loadDir = async (rel) => {
+    cur = rel || "";
+    drawCrumbs();
+    listBox.replaceChildren(loading("files"));
+    try {
+      const t = await api("/projects/" + pid + "/tree?sub="
+        + encodeURIComponent(cur));
+      drawListing(t);
+    } catch (e) { listBox.replaceChildren(errBox(e.message)); }
+  };
+
+  const drawCrumbs = () => {
+    const kids = [h("button", { class: "ghost" }, "root")];
+    kids[0].onclick = () => loadDir("");
+    let acc = "";
+    for (const seg of (cur ? cur.split("/") : [])) {
+      acc = acc ? acc + "/" + seg : seg;
+      const at = acc;
+      kids.push(h("span", { class: "muted" }, "›"));
+      const b = h("button", { class: "ghost" }, seg);
+      b.onclick = () => loadDir(at);
+      kids.push(b);
+    }
+    crumb.replaceChildren(...kids);
+  };
+
+  const drawListing = (t) => {
+    const rows = [];
+    if (cur) {
+      const up = h("tr", { style: "cursor:pointer" },
+        h("td", {}, h("span", { class: "chip dim" }, "up")),
+        h("td", { class: "muted" }, upRel() || "(root)"),
+        h("td", {}));
+      up.onclick = () => loadDir(upRel());
+      rows.push(up);
+    }
+    for (const e of t.entries) {
+      const rel = joinRel(e.name);
+      const tr = h("tr", { style: "cursor:pointer" },
+        h("td", {}, h("span", { class: e.dir ? "chip dim" : "chip green" },
+          e.dir ? "dir" : "file")),
+        h("td", {}, e.name),
+        h("td", { class: "muted" },
+          e.dir ? "" : (e.size == null ? "?" : e.size + " B")));
+      tr.onclick = () => e.dir ? loadDir(rel) : openFile(rel);
+      rows.push(tr);
+    }
+    listBox.replaceChildren(
+      rows.length
+        ? h("div", { class: "tblwrap" },
+            h("table", {},
+              h("tr", {}, h("th", { scope: "col" }, ""),
+                h("th", { scope: "col" }, "name"),
+                h("th", { scope: "col" }, "size")),
+              rows))
+        : emptyBox("empty folder"),
+      t.truncated
+        ? h("p", { class: "muted" },
+            "too many entries to list fully (capped) — narrow the view")
+        : null);
+  };
+
+  loadDir("");
+  return h("div", {},
+    h("p", { class: "muted" },
+      "Read-only and bounded: everything stays inside the project "
+      + "folder, previews are capped at 64 KiB and refuse binaries."),
+    crumb, listBox, h("h4", {}, "Preview"), prevBox);
 }
 
 // Owner candidates for the per-row dropdown: the settings default owner

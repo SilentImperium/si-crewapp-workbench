@@ -11,6 +11,9 @@ Records:
       "rules_file": "DEMOTOOL.md",      // optional; default <ID>.MD
       "skills_dir": ".agents/skills",   // optional; default .agents/skills
       "mcp_file": "mcp.json",           // optional; default mcp.json
+      "command": "mytool --watch",      // optional; launch argv for the
+                                        // project view's "open with a
+                                        // harness" (launcher.py)
       "created": "…", "updated": "…" }
 """
 import re
@@ -18,7 +21,7 @@ import time
 
 import emitters
 
-EDITABLE = ("name", "rules_file", "skills_dir", "mcp_file")
+EDITABLE = ("name", "rules_file", "skills_dir", "mcp_file", "command")
 
 
 def _now():
