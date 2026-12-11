@@ -11,6 +11,7 @@ import subprocess
 import time
 
 import github
+import radar
 
 CODE_REPO_STEPS = [
     ("git-baseline", "git clone with a GitHub origin remote"),
@@ -967,6 +968,33 @@ def project_state(project):
                        "enabled": s.get("enabled", True)}
                       for s in project["steps"]],
             "updated": project.get("updated")}
+
+
+def live_status(store, proj):
+    """Live per-row truth for the Stable projects list. The stored step
+    flags go stale — the importer registers a project directly and never
+    marks the steps — so the list must never judge on them. It gets the
+    same live verifications the setup views use instead: GitHub via
+    verify_git_baseline (API, 60s cache), Issue Radar via
+    verify_radar_onboard (registry file), and the crew via
+    radar.list_crews (live crew records on disk; retired = none).
+    Read-only; never mutates the store."""
+    repo = proj.get("repo") or {}
+    gh_status, gh_note = verify_git_baseline(store, proj)
+    rd_status, rd_note = verify_radar_onboard(proj)
+    crew = ((proj.get("radar") or {}).get("crew") or "").strip()
+    crew_ok = False
+    if crew:
+        try:
+            live_names = {(c.get("name") or "").strip().lower()
+                          for c in radar.list_crews(
+                              repo.get("owner"), repo.get("repo"))}
+            crew_ok = crew.lower() in live_names
+        except Exception:  # noqa: BLE001 — a broken crew store reads as none
+            crew_ok = False
+    return {"github": {"status": gh_status, "note": gh_note},
+            "radar": {"status": rd_status, "note": rd_note,
+                      "crew": crew, "crew_ok": crew_ok}}
 
 
 def run_step(store, pid, step_id=None):

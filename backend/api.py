@@ -283,7 +283,13 @@ def _route(method, path, body=None):
 
     # --- projects ---------------------------------------------------------
     if p == "/projects" and m == "GET":
-        return 200, list(_STORE.load()["projects"].values())
+        ps = list(_STORE.load()["projects"].values())
+        # live per-row status (GitHub / Issue Radar / crew) attached to
+        # each record — the Stable list must never judge on stale stored
+        # step flags (the importer registers directly, never marking them)
+        for proj in ps:
+            proj["live"] = projects.live_status(_STORE, proj)
+        return 200, ps
     if p == "/projects" and m == "POST":
         try:
             _check_harness_ids(_STORE, (body or {}).get("harnesses"))

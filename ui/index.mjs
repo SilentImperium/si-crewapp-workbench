@@ -1124,20 +1124,17 @@ function stableProjectsList(ps, sel) {
       onclick: (e) => e.stopPropagation(),
       onchange: () => { sel[p.id] = cb.checked; refresh(); },
     });
-    // GitHub status: the git-baseline step is the source of truth — done
-    // means the clone is wired to a real GitHub origin. Reported like the
-    // radar chip (on/off), never a bare count.
-    const gh = (p.steps || []).find((s) => s.id === "git-baseline");
-    const ghOk = !!gh && gh.status === "done";
-    const ghText = ghOk ? "github on"
-      : gh && gh.status === "failed" ? "github failed" : "github off";
-    // Radar status: registered AND a crew allocated — a radar row without
-    // a crew watches nothing, so it counts as not set up.
-    const radar = p.radar || {};
-    const crew = (radar.crew || "").trim();
-    const radarOk = !!radar.registered && !!crew;
-    const radarText = !radar.registered ? "radar off"
-      : !crew ? "no crew" : "radar on";
+    // Live status from the backend (GitHub API + Issue Radar registry +
+    // live crew records on disk) — the stored step flags go stale and
+    // must never judge a row. Reported like the radar chip (on/off).
+    const live = p.live || {};
+    const gh = live.github || {};
+    const ghOk = gh.status === "done";
+    const ghText = ghOk ? "github on" : "github off";
+    const rd = live.radar || {};
+    const radarOk = rd.status === "done" && rd.crew_ok;
+    const radarText = radarOk ? "radar on"
+      : rd.status === "done" ? "no crew" : "radar off";
     // the whole row goes red when either side is not set up
     const bad = !ghOk || !radarOk;
     const repo = [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—";
@@ -1162,13 +1159,17 @@ function stableProjectsList(ps, sel) {
       h("td", {}, repo),
       h("td", {}, h("span",
         { class: "chip " + (radarOk ? "green" : "red"),
-          title: radar.registered
-            ? (crew ? "Issue Radar crew: " + crew : "registered in Issue Radar, no crew allocated")
-            : "not registered in Issue Radar" },
+          title: radarOk
+            ? "verified live: Issue Radar registry has the repo, crew '"
+              + (rd.crew || "") + "' is running on it"
+            : (rd.note || "Issue Radar side not verified")
+              + (rd.status === "done" && !rd.crew_ok
+                 ? " — no live crew on this repo" : "") },
         radarText)),
       h("td", {}, h("span",
         { class: "chip " + (ghOk ? "green" : "red"),
-          title: gh && gh.note ? gh.note : (ghOk ? "git origin remote on GitHub" : "git-baseline not done — GitHub side not set up") },
+          title: gh.note || (ghOk ? "verified live on GitHub"
+                                  : "GitHub side not verified") },
         ghText)));
   };
   const allBtn = h("button", { class: "ghost", type: "button" }, "select all");
