@@ -2450,21 +2450,41 @@ function drawer(title, makeBody) {
  *  backend uses to find its registry under $KIROCREW_HOME/apps). */
 const RADAR_APP_ROUTE = "/apps/issue-radar";
 
-/** Jump to the Issue Radar app inside the crew shell. This UI runs
- *  inside the shell SPA, which routes /apps/:name — so a pushState
- *  plus a popstate ask the shell's router to move WITHOUT a reload.
- *  A hidden probe inside our own tree tells us whether the router
- *  actually moved (our tree is what unmounts when it does); if it
- *  hasn't after a beat, force the change with a full location load —
- *  the SPA boots into any route. Outside the shell (dev.html) there
- *  is no router to ask, so say so instead of navigating somewhere
- *  dead. */
-function showInRadar() {
+/** Jump to the Issue Radar app inside the crew shell, WITH this
+ *  project's repo preselected. This UI runs inside the shell SPA,
+ *  which routes /apps/:name — so a pushState plus a popstate ask the
+ *  shell's router to move WITHOUT a reload. A hidden probe inside our
+ *  own tree tells us whether the router actually moved (our tree is
+ *  what unmounts when it does); if it hasn't after a beat, force the
+ *  change with a full location load — the SPA boots into any route.
+ *  Outside the shell (dev.html) there is no router to ask, so say so
+ *  instead of navigating somewhere dead. */
+function showInRadar(repo) {
   if (!window.location.pathname.startsWith("/apps/")) {
     banner("Issue Radar opens inside Kiro Crew — press this button "
       + "from the app running in the crew shell (this page is "
       + "standalone)");
     return;
+  }
+  // Point Issue Radar's remembered selection at THIS project before
+  // the route changes. Radar's page seeds itself on mount from
+  // localStorage["kc:issue-radar:active-repo"] and keeps it whenever
+  // the ref matches a connected repo (its own scope key is
+  // provider:host:owner/repo, verbatim casing — and the workbench's
+  // register wrote this record's owner/repo into Radar's config
+  // verbatim, so they match by construction). We share the shell's
+  // origin, so it is the same storage. Best-effort: blocked storage,
+  // or a future Radar that renames/reshapes the key, degrades to
+  // today's behaviour — Radar's loader validates the shape and falls
+  // back to its picker.
+  const owner = ((repo || {}).owner || "").trim();
+  const name = ((repo || {}).repo || "").trim();
+  if (owner && name) {
+    try {
+      localStorage.setItem("kc:issue-radar:active-repo",
+        JSON.stringify({ owner: owner, repo: name,
+                         provider: "github", host: "github.com" }));
+    } catch (e) { /* blocked — the jump still happens */ }
   }
   const probe = document.createElement("span");
   probe.hidden = true;
@@ -2495,7 +2515,7 @@ function radarCard(pid, c) {
   const repo = (c.project || {}).repo || {};
   const regBtn = h("button", {},
     r.connected ? "Show in Issue Radar" : "Register with Issue Radar");
-  regBtn.onclick = r.connected ? showInRadar : async () => {
+  regBtn.onclick = r.connected ? () => showInRadar(repo) : async () => {
     regBtn.disabled = true;
     try {
       const out = await api(`/projects/${pid}/radar/register`,
@@ -2562,7 +2582,8 @@ function radarCard(pid, c) {
     r.connected
       ? h("span", { class: "hint" },
           "registered — the button jumps to Issue Radar in the crew "
-          + "shell; Re-verify (Open & verify card) re-checks this live")
+          + "shell with this repo preselected; Re-verify (Open & verify "
+          + "card) re-checks the connection live")
       : h("span", { class: "hint" },
           "one click: registers the repo in Issue Radar's config.json "
           + "(additive, locked under its own lock — never touches other rows) "
