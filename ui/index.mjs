@@ -6,8 +6,6 @@
 // (/apps/si-crewapp-workbench/api/*) — no CORS, no direct ports.
 // For local dev (dev.html), set window.SI_WORKBENCH_API before load.
 const API = window.SI_WORKBENCH_API || "/apps/si-crewapp-workbench/api";
-let savedProjMode = "grid";
-try { savedProjMode = localStorage.getItem("siwb-proj-mode") === "table" ? "table" : "grid"; } catch {}
 let savedForemanOpen = true; // the panel starts open until the user says otherwise
 try { savedForemanOpen = localStorage.getItem("siwb-foreman-open") !== "0"; } catch {}
 let savedRadarOpen = true; // the Issue Radar box starts open until folded away
@@ -35,22 +33,18 @@ try {
 let scrollMemoTimer = null;
 const state = {
   // channel: "stable" opens on the Issue Radar project importer; the
-  // "experimental" channel holds every pre-existing feature (projects,
-  // library) and only exists when settings.experimental is on.
+  // "experimental" channel holds the library (and the foreman) and only
+  // exists when settings.experimental is on.
   tab: "stable", experimental: false,
-  expSub: "projects",           // experimental sub-tab: "projects" | "library"
+  expSub: "library",           // experimental sub-tab: only "library"
   wiz: null,                     // the stable importer wizard's state
   cwiz: null,                    // the GitHub clone importer wizard's state
-  project: null,                 // experimental console: open project id
   stableProject: null,           // stable channel: open project id (the
                                  // stable project view — not the console)
   setup: null,                   // app-setup facts (checkSetup): null =
                                  // unchecked/unknown -> no banner; else
                                  // {ghClientId, ghToken, llmModel, ok}
   libtab: "items",              // library sub-tab: "items" | "loadouts"
-  projForm: null,            // null | "new" | "import" — form sub-view
-  projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
-  projFilter: "all", projSort: "updated", projQuery: "",
   foremanOpen: savedForemanOpen, // docked side panel — persisted in localStorage
   radarOpen: savedRadarOpen,   // Issue Radar box fold state — persisted in localStorage
   wizOpen: savedWizOpen,       // Stable importer card fold state — persisted in localStorage
@@ -59,8 +53,6 @@ const state = {
   stableProjectsOpen: savedStableProjectsOpen, // Stable projects list fold state — persisted in localStorage
   stableSel: {},                // Stable projects list: pid -> ticked for deregistration
 };
-let projCache = null;        // last /projects fetch — client-side filter/sort
-let projListEl = null;       // the projects-tab list container
 
 let root = null;
 let mainEl = null;           // scrolling body column — banners prepend here
@@ -142,8 +134,7 @@ function setupBannerEl() {
         // already there? do nothing — render() would rebuild the
         // settings form and lose unsaved edits
         if (state.tab === "settings") return;
-        state.tab = "settings"; state.project = null;
-        state.stableProject = null; state.projForm = null;
+        state.tab = "settings"; state.stableProject = null;
         render();
       },
     }, "Open Settings"));
@@ -165,8 +156,8 @@ function syncSetupBanner() {
 /**
  * The app-setup check. GitHub OAuth needs a Client ID in settings AND an
  * authorised token (both the web and device flows 400 without one); the
- * workflow engine and the foreman need an LLM model (Settings → AI Agent
- * Endpoint Settings). Fetched into state.setup on boot / settings save /
+ * foreman needs an LLM model (Settings → AI Agent Endpoint Settings).
+ * Fetched into state.setup on boot / settings save /
  * authorize / deauthorise; syncSetupBanner shows what is missing.
  * Fail-open: unreadable settings (backend down, not booted yet) is NOT
  * the same as an unconfigured app — no banner.
@@ -210,27 +201,6 @@ function shortTs(ts) {
   return String(ts).slice(5, 16).replace("T", " ");
 }
 
-/**
- * Themed replacement for window.prompt: an inline input + confirm row.
- * `onOk(value)` runs on confirm; cancel restores nothing (caller re-renders).
- */
-function inlineAsk(def, okLabel, onOk) {
-  const inp = h("input", { type: "text", value: def || "",
-                           "aria-label": okLabel });
-  const box = h("span", { class: "inlineform" }, inp);
-  const ok = async () => {
-    const v = inp.value.trim();
-    inp.disabled = true;
-    try { await onOk(v); } finally { inp.disabled = false; }
-  };
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
-  box.append(
-    h("button", { onclick: ok }, okLabel),
-    h("button", { class: "ghost", "aria-label": "cancel",
-                 onclick: () => box.replaceChildren() }, "×"));
-  return box;
-}
-
 /** Two-step confirmation replacing window.confirm. */
 function confirmRow(msg, yesLabel, onYes) {
   const box = h("span", { class: "inlineform" },
@@ -240,59 +210,6 @@ function confirmRow(msg, yesLabel, onYes) {
     h("button", { class: "ghost", "aria-label": "cancel",
                   onclick: () => box.replaceChildren() }, "cancel"));
   return box;
-}
-
-/**
- * Remove-project flow: the safe option keeps the local folder on disk;
- * the destructive one requires typing the project id first, so the fate
- * of the files is always stated before anything irreversible happens.
- * onRemove(deleteFiles) runs on confirm; the caller re-renders + banners.
- */
-function removeFlow(pid, path, onRemove) {
-  const wrap = h("div", {});
-  const openBtn = h("button", {
-    class: "ghost", "aria-expanded": "false",
-    onclick: () => wrap.replaceChildren(panel),
-  }, "Remove project…");
-  const run = async (deleteFiles, btn) => {
-    btn.disabled = true;
-    try { await onRemove(deleteFiles); }
-    catch (e) { banner(e.message); btn.disabled = false; }
-  };
-  const inp = h("input", {
-    type: "text", placeholder: "type “" + pid + "”",
-    "aria-label": "type the project id to confirm deleting the folder",
-  });
-  const delBtn = h("button", {
-    class: "danger", disabled: "",
-    title: "irreversibly deletes the local folder",
-    onclick: (e) => run(true, e.target),
-  }, "delete files & remove");
-  const matches = () => inp.value.trim() === pid;
-  inp.addEventListener("input", () => {
-    if (matches()) delBtn.removeAttribute("disabled");
-    else delBtn.setAttribute("disabled", "");
-  });
-  inp.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && matches()) run(true, delBtn);
-  });
-  const panel = h("div", {},
-    h("p", { class: "muted", style: "margin:4px 0 8px" },
-      path ? "local folder: " + path : "no local folder — nothing on disk"),
-    h("div", { class: "btnrow" },
-      h("button", {
-        class: "ghost",
-        onclick: (e) => run(false, e.target),
-      }, "Remove — files stay on disk"),
-      h("button", {
-        class: "ghost",
-        onclick: () => wrap.replaceChildren(openBtn),
-      }, "cancel")),
-    h("p", { class: "dangerhint" },
-      "Or wipe the folder too (irreversible — type the id to confirm):"),
-    h("div", { class: "inlineform" }, inp, delBtn));
-  wrap.append(openBtn);
-  return wrap;
 }
 
 function style() {
@@ -379,8 +296,6 @@ function style() {
       margin: 12px 0 5px; font-size: 10.5px; font-weight: 700;
       letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
     }
-    .siwb .card.dangercard { border-color: rgba(248,81,73,.35); }
-    .siwb .card h3.danger-h { color: var(--bad); }
     .siwb .muted { color: var(--muted); }
     .siwb .hint { display: block; color: #5E6C87; font-size: 11px; margin: 3px 0 0; }
     .siwb .empty {
@@ -392,10 +307,6 @@ function style() {
       color: #F0A9A5; border-radius: 8px; padding: 8px 12px; font-size: 12.5px;
       margin: 6px 0;
     }
-    .siwb .hero { padding: 22px; }
-    .siwb .hero h3 { font-size: 13px; }
-    .siwb .hero p { max-width: 62ch; font-size: 13px; }
-    .siwb .formcard { max-width: 780px; }
     .siwb .spin {
       display: inline-block; width: 11px; height: 11px; margin-right: 7px;
       border: 2px solid var(--line); border-top-color: var(--brass);
@@ -426,12 +337,6 @@ function style() {
     .siwb button.danger:hover { border-color: rgba(248,81,73,.85); background: rgba(248,81,73,.12); }
     .siwb button.copybtn { padding: 4px 7px; line-height: 0; }
     .siwb button.copybtn svg { vertical-align: -2px; }
-    .siwb button.pinbtn {
-      background: none; border: none; color: #55627C;
-      font-size: 15px; padding: 0 2px; line-height: 1.2; flex: 0 0 auto;
-    }
-    .siwb button.pinbtn:hover { color: var(--attn); background: none; }
-    .siwb button.pinbtn.on { color: var(--brass); }
     .siwb button:focus-visible, .siwb .tab:focus-visible,
     .siwb summary:focus-visible, .siwb .grip:focus-visible {
       outline: 2px solid rgba(212,162,78,.75); outline-offset: 2px;
@@ -443,6 +348,7 @@ function style() {
     /* the clone destination path input: 35% wider than the inline
        default (130px -> 176px); later rule wins at equal specificity */
     .siwb .inlineform input.clonedest { width: 176px; }
+    .siwb .dangerhint { color: #F0A9A5; font-size: 12px; margin: 8px 0 4px; }
     .siwb .dangerhint { color: #F0A9A5; font-size: 12px; margin: 8px 0 4px; }
 
     /* --- forms & inputs --------------------------------------------------- */
@@ -518,7 +424,7 @@ function style() {
     }
     .siwb summary:hover { color: var(--text); }
 
-    /* --- status chips & step colors -------------------------------------- */
+    /* --- status chips -------------------------------------- */
     .siwb .chip {
       display: inline-flex; align-items: center; gap: 4px;
       padding: 1px 8px; border-radius: 999px; margin: 1px;
@@ -528,12 +434,6 @@ function style() {
     .siwb .chip.amber { color: var(--attn); background: rgba(210,153,34,.09); border: 1px solid rgba(210,153,34,.4); }
     .siwb .chip.red { color: var(--bad); background: rgba(248,81,73,.09); border: 1px solid rgba(248,81,73,.4); }
     .siwb .chip.dim { color: var(--muted); background: rgba(124,138,165,.08); border: 1px solid rgba(124,138,165,.3); }
-    .siwb .st-done { color: var(--ok); }
-    .siwb .st-failed { color: var(--bad); }
-    .siwb .st-needs-run { color: var(--attn); }
-    .siwb .st-running { color: var(--brass); }
-    .siwb .st-waiting, .siwb .st-waiting-approval { color: var(--attn); }
-    .siwb .st-pending, .siwb .st-disabled { color: var(--muted); }
 
     /* --- setup pipeline: vertical stepper -------------------------------- */
     .siwb .pipeline { display: flex; flex-direction: column; margin: 2px 0 4px; }
@@ -567,7 +467,7 @@ function style() {
     .siwb .pfacts .kv .k { min-width: 72px; }
     .siwb .pfacts.err { color: var(--bad); font-size: 12px; }
 
-    /* --- project console (WS3): sticky header, dense grid, drawers ------- */
+    /* --- project view (Stable): sticky header, dense grid ----------------- */
     .siwb .chead {
       position: sticky; top: 0; z-index: 20;
       display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -590,20 +490,9 @@ function style() {
       font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em;
     }
     .siwb .kv .v { min-width: 0; word-break: break-word; }
-    .siwb .drawer {
-      border: 1px solid var(--line); border-radius: 10px;
-      background: var(--panel); margin: 10px 0 0;
-    }
-    .siwb .drawer > summary {
-      padding: 9px 14px; font-size: 11px; color: var(--muted);
-      letter-spacing: .1em;
-    }
-    .siwb .drawer > summary:hover { color: #E5C489; }
-    .siwb .drawer[open] > summary { border-bottom: 1px solid var(--line2); }
-    .siwb .drawerbody { padding: 8px 14px 12px; }
     /* collapsible cards: the summary is the card header, so the fold needs
        no re-render — native <details>, state persisted by JS. Shared by the
-       console Issue Radar box and the Stable importer cards. */
+       Issue Radar box and the Stable importer cards. */
     .siwb .card.foldcard { padding: 10px 14px; }
     .siwb .card.foldcard > summary {
       display: flex; align-items: center; gap: 8px; margin: 0;
@@ -618,16 +507,6 @@ function style() {
     .siwb .card.foldcard[open] > summary {
       margin-bottom: 9px; padding-bottom: 8px;
       border-bottom: 1px solid var(--line2);
-    }
-    .siwb .eco {
-      border: 1px solid var(--line2); border-radius: 8px;
-      padding: 7px 10px; margin: 6px 0;
-    }
-    .siwb .eco .eh { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-    .siwb .eco ul {
-      margin: 4px 0 0; padding-left: 16px; font-size: 11.5px;
-      color: var(--muted); font-family: var(--mono);
-      max-height: 120px; overflow-y: auto;
     }
 
     /* --- banners ----------------------------------------------------------- */
@@ -658,64 +537,6 @@ function style() {
       animation: siwb-fade-up .25s ease both;
     }
     .siwb .setupbar button { flex: 0 0 auto; }
-
-    /* --- projects tab: toolbar, card grid, sections ---------------------- */
-    .siwb .projbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 12px; }
-    .siwb .projtitle { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); }
-    .siwb .projcount { color: var(--muted); font-size: 12px; }
-    .siwb .projactions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: auto; }
-    .siwb input.projsearch { width: 170px; margin: 0; padding: 5px 9px; font-size: 12px; }
-    .siwb .projfilters { display: inline-flex; gap: 4px; }
-    .siwb .fchip {
-      background: none; border: 1px solid var(--line); color: var(--muted);
-      font-weight: 600; font-size: 11px; padding: 3px 10px; border-radius: 999px;
-    }
-    .siwb .fchip:hover { color: var(--text); border-color: #35466A; background: rgba(255,255,255,.03); }
-    .siwb .fchip.on {
-      color: #E5C489; background: rgba(212,162,78,.13);
-      border-color: rgba(212,162,78,.45);
-    }
-    .siwb select.projsort { width: auto; margin: 0; padding: 4px 8px; font-size: 12px; }
-    .siwb .projgrid {
-      display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-      gap: 10px; margin: 8px 0 14px;
-    }
-    .siwb .projcard {
-      background: var(--panel); border: 1px solid var(--line);
-      border-radius: 10px; padding: 12px 14px; cursor: pointer;
-    }
-    .siwb .projcard:hover { border-color: #35466A; }
-    .siwb .projcard:focus-visible { outline: 2px solid rgba(212,162,78,.75); outline-offset: 2px; }
-    .siwb .projcard.pinned { border-color: rgba(212,162,78,.45); }
-    .siwb .projcardtop { display: flex; align-items: center; gap: 7px; }
-    .siwb .projname { font-weight: 700; font-size: 14px; }
-    .siwb .projrepo {
-      font-size: 11.5px; margin-top: 2px; overflow: hidden;
-      text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono);
-    }
-    .siwb .projupd { font-size: 11px; margin-top: 7px; }
-    .siwb .pstrip { margin-top: 9px; }
-    .siwb .pbarrow { display: flex; align-items: center; gap: 8px; }
-    .siwb .pcount { font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; font-family: var(--mono); }
-    .siwb .pbar {
-      flex: 1 1 auto; display: block; height: 5px; border-radius: 999px;
-      background: var(--line2); overflow: hidden;
-    }
-    .siwb .pfill { display: block; height: 100%; border-radius: 999px; background: var(--ok); }
-    .siwb .pdots { display: flex; gap: 4px; margin-top: 6px; }
-    .siwb .pdot { width: 7px; height: 7px; border-radius: 50%; background: #33405C; }
-    .siwb .pdot.done { background: var(--ok); }
-    .siwb .pdot.failed { background: var(--bad); }
-    .siwb .pdot.skipped { background: transparent; border: 1px dashed #55627C; }
-    .siwb .psect {
-      display: flex; align-items: center; gap: 8px; margin: 13px 0 0;
-      font-size: 10.5px; font-weight: 700; letter-spacing: .12em;
-      text-transform: uppercase; color: var(--muted);
-    }
-    .siwb .psect.warn { color: var(--attn); }
-    .siwb .tblsetup { display: inline-flex; align-items: center; gap: 7px; }
-    .siwb .tblsetup .pbar { flex: 0 0 46px; width: 46px; }
-    .siwb td.pincol { width: 1%; padding-right: 0; }
 
     /* --- settings extras --------------------------------------------------- */
     .siwb .ghnote {
@@ -796,8 +617,6 @@ function style() {
       .siwb .foreman { width: min(var(--foreman-w, 380px), 55vw); min-width: 220px; }
       .siwb .cards .card { flex: 1 1 100%; }
       .siwb .subbar .pid { margin-left: 0; width: 100%; }
-      .siwb .projactions { margin-left: 0; width: 100%; }
-      .siwb input.projsearch { flex: 1 1 120px; width: auto; }
       .siwb .cpills { margin-left: 0; width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
@@ -813,8 +632,7 @@ function render() {
   // scrolling body (maincol) and the persistent foreman panel, which stretches
   // to the full workspace height — flush with the window bottom, never scrolls.
   workspaceEl = h("div", { class: "workspace" });
-  mainEl = h("div", { class: "maincol" },
-    state.project ? projectView() : tabView());
+  mainEl = h("div", { class: "maincol" }, tabView());
   mainEl.addEventListener("scroll", onBodyScroll, { passive: true });
   workspaceEl.append(mainEl);
   root.replaceChildren(topbar(), workspaceEl);
@@ -843,7 +661,6 @@ function saveForemanW() {
 
 /** Scroll memory: where in each view the body was, as a ratio of max scroll. */
 function viewKey() {
-  if (state.project) return "p:" + state.project;
   if (state.stableProject) return "sp:" + state.stableProject;
   return "t:" + state.tab;
 }
@@ -911,14 +728,11 @@ function topbar() {
     h("span", { class: "logo" }, "SI Workbench"),
     h("nav", { "aria-label": "sections" }, tabs.map(([t, label]) =>
       h("button", {
-        class: "tab" + (!state.project && !state.stableProject
-                        && state.tab === t ? " on" : ""),
+        class: "tab" + (!state.stableProject && state.tab === t ? " on" : ""),
         type: "button",
-        "aria-pressed": String(!state.project && !state.stableProject
-                              && state.tab === t),
+        "aria-pressed": String(!state.stableProject && state.tab === t),
         onclick: () => {
-          state.tab = t; state.project = null; state.stableProject = null;
-          state.projForm = null; render();
+          state.tab = t; state.stableProject = null; render();
         },
       }, label))),
     expOn && state.tab === "experimental"
@@ -944,24 +758,20 @@ function tabView() {
   return stableTab();
 }
 
-/** The experimental channel: every pre-existing feature lives behind this
- *  sub-bar (Projects, Library), reachable only with the toggle on. */
+/** The experimental channel: one sub-bar entry — the library — reachable
+ *  only with the toggle on. (The old Projects console has been removed;
+ *  the sub-bar stays so future features have a home.) */
 function experimentalView() {
   return h("div", {},
     h("div", { class: "subbar" },
-      ["projects", "library"].map((s) =>
+      ["library"].map((s) =>
         h("button", {
           class: "tab" + (state.expSub === s ? " on" : ""),
           type: "button",
           "aria-pressed": String(state.expSub === s),
           onclick: () => { state.expSub = s; render(); },
         }, s))),
-    state.expSub === "library" ? libraryTab() : projectsTab());
-}
-
-function field(name, label, required = false) {
-  return h("label", { class: "f" }, label + " ",
-    h("input", { type: "text", name, required: required || null }));
+    libraryTab());
 }
 
 // --- STABLE: the Issue Radar project importer (wizard) ----------------------
@@ -1114,15 +924,14 @@ function stableProjectsCard() {
 function stableProjectsList(ps, sel) {
   if (!ps.length) {
     return h("p", { class: "muted" },
-      "no projects registered yet — use the importer above, or create one "
-      + "in the experimental Projects tab.");
+      "no projects registered yet — use the importer above.");
   }
   const row = (p) => {
     const cb = h("input", {
       type: "checkbox", "aria-label": "deregister " + p.name,
       checked: sel[p.id] ? "" : null,
       // the row itself opens the project's overview — a tick must not
-      // bubble up and open it too (the pinButton stopPropagation pattern)
+      // bubble up and open it too
       onclick: (e) => e.stopPropagation(),
       onchange: () => { sel[p.id] = cb.checked; refresh(); },
     });
@@ -1241,16 +1050,13 @@ function stableProjectsList(ps, sel) {
 
 // --- STABLE: a project's own view -------------------------------------------
 // Click a row in the project list and you land HERE: the project's overview
-// on the Stable channel — its own view area, built up incrementally, NOT
-// the Experimental console (which keeps its own cards untouched). The
+// on the Stable channel — its own view area, built up incrementally. The
 // first card is the Project Setup Health Check Dashboard: collapsed by
 // default while every check is green, open when anything needs attention.
 // Once a project is set up properly the view answers the operations
 // questions instead: where does this live (identity & location), what do
-// I do with it now (open & verify — GitHub, Explorer, terminal, a harness
-// — plus the bounded file browser), and is the machinery running (Issue
-// Radar + crews). The loadout/generation and provisioning cards are the
-// shipped Experimental-console cards, reused as-is.
+// I do with it now (open & verify — GitHub, Issue Radar, Explorer,
+// terminal), and how does it stand on GitHub (the metrics card).
 function openStableProject(id) {
   state.stableProject = id;
   render();
@@ -1262,10 +1068,9 @@ function stableProjectView(pid) {
     // the console fetch carries the record AND the repo & git detection
     // (c.detect) the dashboard injects under each step; /setup rides
     // alongside for the NAMED steps (the console's own steps carry ids
-    // only) — the same pairing the Experimental console uses; GitHub
-    // identities (best-effort) feed the owner pick-list in the fix
-    // flow, so the remediation asks where the repo goes instead of
-    // assuming the record's owner
+    // only); GitHub identities (best-effort) feed the owner pick-list in
+    // the fix flow, so the remediation asks where the repo goes instead
+    // of assuming the record's owner
     api("/projects/" + pid + "/console"),
     api("/projects/" + pid + "/setup").catch(() => null),
     api("/github/identity").catch(() => null),
@@ -1300,11 +1105,11 @@ function stableProjectView(pid) {
           identityCard(proj, c),
           radarCard(pid, c),
           githubMetricsCard(pid, proj)));
-          // parked from the Stable view for now (0.7.4): the loadout
-          // & harnesses generator and the provisioning card still
-          // live in the Experimental console; the project-files
-          // browser (and its bounded /tree + /file endpoints) stay
-          // in the backend, dormant, until they earn their place.
+          // removed along with the Experimental console: the loadout &
+          // harnesses generator and the provisioning card. The
+          // project-files browser (and its bounded /tree + /file
+          // endpoints) stay in the backend, dormant, until they earn
+          // their place.
     })
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
@@ -1332,7 +1137,7 @@ function identityCard(proj, c) {
       : h("span", { class: "muted" }, "not set on the record")),
     kv("baseline", repo.baseline || h("span", { class: "muted" }, "?")),
     kv("folder", proj.path ? h("code", {}, proj.path)
-      : h("span", { class: "muted" }, "not set — add one in Update record")),
+      : h("span", { class: "muted" }, "not set on the record")),
     kv("on disk", !proj.path
       ? h("span", { class: "muted" }, "—")
       : d.error
@@ -1480,7 +1285,7 @@ function githubMetricsCard(pid, proj) {
   if (!repo.owner || !repo.repo) {
     return h("div", { class: "card", style: "grid-column: 1 / -1" },
       h("h3", {}, "GitHub Metrics"),
-      emptyBox("no owner/repo on the record — add one in Update record"));
+      emptyBox("no owner/repo on the record — metrics unavailable"));
   }
   const refreshBtn = h("button", { class: "ghost" }, "↻ refresh");
   refreshBtn.title = "force a fresh pull from GitHub — the card "
@@ -2119,463 +1924,6 @@ function cloneImporterCard() {
   return det;
 }
 
-function projectsTab() {
-  if (state.projForm) return projectFormView();
-
-  const count = h("span", { class: "projcount" }, "");
-  const list = h("div", {}, loading("projects"));
-  projListEl = list;
-  projCache = null;
-  api("/projects")
-    .then((ps) => {
-      projCache = ps;
-      count.textContent = ps.length
-        ? ps.length + (ps.length === 1 ? " project" : " projects") : "";
-      list.replaceChildren(projectList(ps));
-      restoreScroll(); // the list only just landed: re-apply the memo
-    })
-    .catch((e) => list.replaceChildren(
-      errBox("no backend reachable (" + e.message + ") — start the backend " +
-        "(`python backend/main.py --dev`), or in the host check the gateway.")));
-
-  const search = h("input", {
-    type: "text", class: "projsearch", placeholder: "search…",
-    value: state.projQuery, "aria-label": "search projects",
-    oninput: (e) => { state.projQuery = e.target.value; refreshProjList(); },
-  });
-  const filters = h("span", {
-    class: "projfilters", role: "group", "aria-label": "filter projects",
-  }, [["all", "all"], ["setup", "needs setup"], ["done", "complete"],
-      ["radar-off", "radar off"]].map(([val, label]) =>
-    h("button", {
-      class: "fchip" + (state.projFilter === val ? " on" : ""),
-      type: "button", "aria-pressed": String(state.projFilter === val),
-      onclick: () => { state.projFilter = val; refreshProjList(); },
-    }, label)));
-  const sort = h("select", {
-    class: "projsort", "aria-label": "sort projects",
-    onchange: (e) => { state.projSort = e.target.value; refreshProjList(); },
-  },
-    h("option", { value: "updated" }, "recently updated"),
-    h("option", { value: "name" }, "name a→z"),
-    h("option", { value: "progress" }, "setup progress"));
-  sort.value = state.projSort;
-  const mode = h("button", {
-    class: "ghost", type: "button",
-    title: state.projMode === "grid" ? "show the dense table"
-         : "show the card grid",
-    onclick: () => {
-      state.projMode = state.projMode === "grid" ? "table" : "grid";
-      try { localStorage.setItem("siwb-proj-mode", state.projMode); } catch {}
-      render();
-    },
-  }, state.projMode === "grid" ? "☰ table" : "▦ grid");
-
-  return h("div", {},
-    h("div", { class: "projbar" },
-      h("h2", { class: "projtitle" }, "Projects"), count,
-      h("div", { class: "projactions" }, search, filters, sort, mode,
-        h("button", { type: "button",
-          onclick: () => { state.projForm = "new"; render(); } },
-          "+ New project"),
-        h("button", { class: "ghost", type: "button",
-          onclick: () => { state.projForm = "import"; render(); } },
-          "Import existing"))),
-    list);
-}
-
-/** Re-render just the list — search/filter/sort are client-side. */
-function refreshProjList() {
-  if (projCache && projListEl) projListEl.replaceChildren(projectList(projCache));
-}
-
-function doneSteps(p) {
-  return p.steps.filter((s) => s.status === "done").length;
-}
-
-// "Setup complete" = every ENABLED step is done. A disabled step is an
-// explicit skip and must not hold the project hostage forever. A project
-// with no enabled steps is never "complete" — nothing is actually set up.
-function setupComplete(p) {
-  const enabled = p.steps.filter((s) => s.enabled !== false);
-  return enabled.length > 0 && enabled.every((s) => s.status === "done");
-}
-
-function projectList(ps) {
-  if (!ps.length) return projectsEmpty();
-  const q = state.projQuery.trim().toLowerCase();
-  const items = ps.filter((p) => {
-    if (q) {
-      const hay = [p.name, p.id, p.path,
-        [p.repo.owner, p.repo.repo].filter(Boolean).join("/")].join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    const complete = setupComplete(p);
-    if (state.projFilter === "setup" && complete) return false;
-    if (state.projFilter === "done" && !complete) return false;
-    if (state.projFilter === "radar-off" && p.radar.registered) return false;
-    return true;
-  }).sort(sortProjects);
-  return state.projMode === "table" ? projectTable(items) : projectGrid(items);
-}
-
-/** Pinned first, then the chosen sort key. */
-function sortProjects(a, b) {
-  const pin = (p) => (p.pinned ? 0 : 1);
-  let cmp;
-  if (state.projSort === "name") cmp = (x, y) => x.name.localeCompare(y.name);
-  else if (state.projSort === "progress")
-    cmp = (x, y) => doneSteps(x) - doneSteps(y) || x.name.localeCompare(y.name);
-  else cmp = (x, y) =>
-    String(y.updated || y.created || "")
-      .localeCompare(String(x.updated || x.created || "")) ||
-    x.name.localeCompare(y.name);
-  return pin(a) - pin(b) || cmp(a, b);
-}
-
-/**
- * Card grid, auto-sectioned when no filter is active: pinned, then
- * projects whose setup is incomplete, then the rest.
- */
-function projectGrid(items) {
-  const grid = (arr) => h("div", { class: "projgrid" }, arr.map(projectCard));
-  if (state.projFilter !== "all") return grid(items);
-  const out = h("div", {});
-  const pinned = items.filter((p) => p.pinned);
-  const attention = items.filter((p) => !p.pinned && !setupComplete(p));
-  const rest = items.filter((p) => !p.pinned && setupComplete(p));
-  if (pinned.length)
-    out.append(h("div", { class: "psect" }, "📌 pinned"), grid(pinned));
-  if (attention.length)
-    out.append(h("div", { class: "psect warn" }, "⚠ needs attention"), grid(attention));
-  if (rest.length) {
-    if (pinned.length || attention.length)
-      out.append(h("div", { class: "psect" }, "✓ setup complete"));
-    out.append(grid(rest));
-  }
-  return out;
-}
-
-function projectCard(p) {
-  const enabled = p.steps.filter((s) => s.enabled !== false);
-  const done = enabled.filter((s) => s.status === "done").length;
-  const total = enabled.length;
-  const skipped = p.steps.length - total;
-  const repo = [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "no repo";
-  return h("div", {
-    class: "projcard" + (p.pinned ? " pinned" : ""),
-    tabindex: "0", role: "button", "aria-label": "open project " + p.name,
-    onclick: () => openProject(p.id),
-    onkeydown: (e) => {
-      if (e.target !== e.currentTarget) return;
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); }
-    },
-  },
-    h("div", { class: "projcardtop" }, pinButton(p),
-      h("span", { class: "projname" }, p.name)),
-    h("div", { class: "projrepo muted" }, repo),
-    h("div", { class: "btnrow", style: "margin:6px 0 0" },
-      h("span", { class: "chip dim" }, p.type),
-      h("span", { class: "chip " + (p.radar.registered ? "green" : "dim") },
-        p.radar.registered ? "radar on" : "radar off")),
-    h("div", { class: "pstrip" },
-      h("div", { class: "pbarrow" },
-        h("span", { class: "pcount" },
-          done + "/" + total + (skipped ? " · " + skipped + " skipped" : "")),
-        progressBar(done, total)),
-      h("div", { class: "pdots" }, p.steps.map((s) =>
-        h("span", {
-          class: "pdot " + (s.enabled === false ? "skipped"
-                   : s.status === "done" ? "done"
-                   : s.status === "failed" ? "failed" : "todo"),
-          title: s.name + " — " + (s.enabled === false ? "skipped" : s.status),
-        })))),
-    h("div", { class: "projupd muted" }, "updated " + shortTs(p.updated || p.created)));
-}
-
-function pinButton(p) {
-  const btn = h("button", {
-    class: "pinbtn" + (p.pinned ? " on" : ""), type: "button",
-    "aria-pressed": String(!!p.pinned),
-    title: p.pinned ? "unpin — drop to normal position" : "pin to top",
-    "aria-label": (p.pinned ? "unpin " : "pin ") + p.name,
-    onclick: async (e) => {
-      e.stopPropagation();
-      btn.disabled = true;
-      try {
-        await api("/projects/" + p.id + "/update",
-          { method: "POST", body: { pinned: !p.pinned } });
-        render();
-      } catch (err) { banner(err.message); btn.disabled = false; }
-    },
-  }, p.pinned ? "★" : "☆");
-  return btn;
-}
-
-function progressBar(done, total) {
-  const pct = total ? Math.round((done / total) * 100) : 0;
-  return h("span", {
-    class: "pbar", role: "progressbar",
-    "aria-valuenow": String(done), "aria-valuemin": "0",
-    "aria-valuemax": String(total),
-    "aria-label": done + " of " + total + " setup steps done",
-  }, h("span", { class: "pfill", style: "width:" + pct + "%" }));
-}
-
-/** Dense table mode: star column + mini progress bar per row. */
-function projectTable(ps) {
-  const row = (p) => {
-    const enabled = p.steps.filter((s) => s.enabled !== false);
-    const done = enabled.filter((s) => s.status === "done").length;
-    const total = enabled.length;
-    return h("tr", {
-      class: "click",
-      tabindex: "0",
-      onclick: () => openProject(p.id),
-      onkeydown: (e) => {
-        if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); }
-      },
-    },
-      h("td", { class: "pincol" }, pinButton(p)),
-      h("td", {}, p.name),
-      h("td", { class: "muted" }, p.type),
-      h("td", {}, [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—"),
-      h("td", {}, h("span", { class: "chip " + (p.radar.registered ? "green" : "dim") },
-        p.radar.registered ? "radar on" : "radar off")),
-      h("td", {}, h("span", { class: "tblsetup" },
-        h("span", { class: "chip " + (setupComplete(p) ? "green"
-                   : done ? "amber" : "dim") },
-          done + "/" + total),
-        progressBar(done, total))),
-      h("td", { class: "muted" }, shortTs(p.updated || p.created)));
-  };
-  return h("div", { class: "card tblwrap" },
-    h("table", {},
-      h("tr", {},
-        h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "name"),
-        h("th", { scope: "col" }, "type"), h("th", { scope: "col" }, "repo"),
-        h("th", { scope: "col" }, "radar"), h("th", { scope: "col" }, "setup"),
-        h("th", { scope: "col" }, "updated")),
-      ps.map(row)));
-}
-
-function projectsEmpty() {
-  return h("div", { class: "card hero" },
-    h("h3", {}, "No projects yet"),
-    h("p", { class: "muted" },
-      "Register a project to put it under workbench management, or import " +
-      "an existing local folder — git, radar and harness state are " +
-      "detected automatically."),
-    h("div", { class: "btnrow" },
-      h("button", { type: "button",
-        onclick: () => { state.projForm = "new"; render(); } },
-        "+ New project"),
-      h("button", { class: "ghost", type: "button",
-        onclick: () => { state.projForm = "import"; render(); } },
-        "Import existing")));
-}
-
-/** 1c: the create/import forms live in their own sub-view behind the
- *  toolbar buttons, with a back row — the list never gets squeezed. */
-function projectFormView() {
-  const isNew = state.projForm === "new";
-  return h("div", {},
-    h("div", { class: "subbar" },
-      h("button", {
-        class: "tab", type: "button",
-        onclick: () => { state.projForm = null; render(); },
-      }, "← projects"),
-      h("span", { class: "pid" }, isNew ? "new project" : "import existing")),
-    isNew ? newProjectForm() : importForm());
-}
-
-function newProjectForm() {
-  // optional per-project provisioning: the picker is
-  // the only place an approach gets chosen at create time; null = none.
-  const approachSel = h("select", { name: "approach", "aria-label": "provisioning approach" },
-    h("option", { value: "" }, "none — unprovisioned (default)"),
-    h("option", { value: "config-emit" },
-      "config-emit — emit the harness config into the project"),
-    h("option", { value: "aidlc" },
-      "aidlc — deploy the AIDLC scaffold from a source"),
-    h("option", { value: "gas-city" },
-      "gas-city — gc/bd rig setup + workflow verification "
-      + "(only while NOT radar-connected)"));
-  const srcKind = h("select", { name: "src_kind", "aria-label": "aidlc source kind" },
-    h("option", { value: "path" }, "local path"),
-    h("option", { value: "git" }, "git repo"));
-  const srcPath = h("input", { type: "text", name: "src_path",
-    placeholder: "folder holding the scaffold, e.g. D:\\dev\\si-aidlc-test" });
-  const srcUrl = h("input", { type: "text", name: "src_url",
-    placeholder: "https://github.com/<owner>/<scaffold>.git" });
-  const aidlcSrc = h("div", { class: "f", style: "display: none" },
-    "AIDLC source ", srcKind, " ", srcPath, " ", srcUrl,
-    h("span", { class: "hint" },
-      "deployed into the project folder; files that already exist but "
-      + "weren't deployed by the workbench are never clobbered"));
-  const syncSrc = () => {
-    const aidlc = approachSel.value === "aidlc";
-    aidlcSrc.style.display = aidlc ? "" : "none";
-    if (aidlc) {
-      srcPath.style.display = srcKind.value === "path" ? "" : "none";
-      srcUrl.style.display = srcKind.value === "git" ? "" : "none";
-    }
-  };
-  approachSel.addEventListener("change", syncSrc);
-  srcKind.addEventListener("change", syncSrc);
-
-  const form = h("form", {
-    class: "card formcard",
-    onsubmit: async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const body = {
-        name: fd.get("name"), path: fd.get("path"),
-        owner: fd.get("owner"), repo: fd.get("repo"),
-        crew: fd.get("crew"), radar: fd.get("radar") === "on",
-      };
-      const approach = fd.get("approach");
-      if (approach === "config-emit" || approach === "gas-city") {
-        body.provisioning = { approach };
-      } else if (approach === "aidlc") {
-        body.provisioning = {
-          approach: "aidlc",
-          source: srcKind.value === "git"
-            ? { kind: "git", url: (fd.get("src_url") || "").trim() }
-            : { kind: "path", path: (fd.get("src_path") || "").trim() },
-        };
-      }
-      try {
-        const p = await api("/projects", { method: "POST", body });
-        openProject(p.id);
-      } catch (err) { banner(err.message); }
-    },
-  },
-    h("h3", {}, "New project"),
-    field("name", "Name", true),
-    field("path", "Local folder (git clone)"),
-    field("owner", "GitHub owner"),
-    field("repo", "GitHub repo"),
-    field("crew", "Crew"),
-    h("label", { class: "f" },
-      h("input", { type: "checkbox", name: "radar", checked: "" }),
-      " Issue Radar (on by default)"),
-    h("label", { class: "f" }, "Provisioning ", approachSel),
-    aidlcSrc,
-    h("button", {}, "Create"));
-
-  // prefill the owner field with the settings default owner (editable —
-  // the backend falls back to it on create anyway; this is just UX)
-  const ownerInput = form.querySelector('input[name="owner"]');
-  api("/settings").then((s) => {
-    const dflt = (((s.github || {}).default_owner) || "").trim();
-    if (dflt && ownerInput && !ownerInput.value) {
-      ownerInput.value = dflt;
-      ownerInput.placeholder = "default owner: " + dflt;
-    }
-  }).catch(() => {});
-  return form;
-}
-
-function importForm() {
-  return h("form", {
-    class: "card formcard",
-    onsubmit: async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      try {
-        const r = await api("/projects/import", {
-          method: "POST", body: { path: fd.get("path") },
-        });
-        // openProject re-renders, so banner AFTER it or it gets wiped
-        openProject(r.project);
-        banner(r.git ? ("imported → " + r.project + " — " + r.git)
-                     : ("imported → " + r.project), "ok");
-      } catch (err) { banner(err.message); }
-    },
-  },
-    h("h3", {}, "Import existing"),
-    field("path", "Folder to import", true),
-    h("p", { class: "muted" },
-      "Detects git/remote/radar/harness state, creates the project, " +
-      "plans only the missing steps."),
-    h("button", {}, "Detect + import"));
-}
-
-function openProject(id) {
-  state.project = id;
-  state.projForm = null;
-  render();
-}
-
-/**
- * The one-page project console (WS3). A sticky header with status pills
- * over a dense grid of live cards — the whole project, no sub-tabs.
- * Everything read-only rides in ONE fetch (GET /projects/{id}/console);
- * /setup rides alongside for the NAMED pipeline steps (the console's own
- * steps carry ids only), and GitHub identities (best-effort) feed the
- * owner pick-list in the update drawer. Heavy editors live in lazy
- * drawers below the grid.
- */
-function projectView() {
-  const pid = state.project;
-  const box = h("div", {}, loading("console"));
-  Promise.all([
-    api(`/projects/${pid}/console`),
-    api(`/projects/${pid}/setup`).catch(() => null),
-    api("/github/identity").catch(() => null),
-  ])
-    .then(([c, steps, ident]) => {
-      const proj = c.project || {};
-      const named = (steps && steps.length)
-        ? steps : ((c.state || {}).steps || []);
-      box.replaceChildren(
-        h("div", { class: "chead" },
-          h("button", {
-            class: "ghost",
-            onclick: () => { state.project = null; render(); },
-          }, "← projects"),
-          h("h2", { class: "cname" }, proj.name || pid),
-          h("span", { class: "cpills" },
-            Object.entries((c.state || {}).chips || {}).map(([k, v]) =>
-              h("span", { class: "chip " + v, title: k + " status" }, k)),
-            h("span", { class: "pid" }, pid))),
-        h("div", { class: "cgrid" },
-          h("div", { class: "card", style: "grid-column: 1 / -1" },
-            h("h3", {}, "Setup pipeline"),
-            h("p", { class: "muted" },
-              "Run steps individually or in order; steps can be toggled "
-              + "off to skip them (idempotent — safe to re-run). "
-              + "git-baseline's status is verified live against GitHub, "
-              + "not remembered."),
-            pipelineView(named, pid)),
-          radarCard(pid, c),
-          repoCard(c),
-          intelCard(c),
-          provisionCard(pid, proj, c),
-          configGenerateCard(pid, proj)),
-        drawer("Update record", () => updForm(proj, ident)),
-        drawer("Workflow (durable DAG)", workflowView),
-        drawer("Danger zone", () => dangerCard(proj)));
-    })
-    .catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
-}
-
-/** Lazy drawer: the body is built on first open only (never on a closed
- *  render), so heavy editors cost nothing until asked for. */
-function drawer(title, makeBody) {
-  const body = h("div", { class: "drawerbody" });
-  const det = h("details", { class: "drawer" },
-    h("summary", {}, title), body);
-  let built = false;
-  det.addEventListener("toggle", () => {
-    if (det.open && !built) { built = true; body.replaceChildren(makeBody()); }
-  });
-  return det;
-}
-
 /** Issue Radar: the crew list, nothing else. Registration moved to the
  *  setup dashboard — the radar step's 'Register in Radar' button (one
  *  click: the repo's row in Issue Radar's config + one named crew, the
@@ -2629,126 +1977,6 @@ function radarCard(pid, c) {
   return det;
 }
 
-/** Repo & git facts, straight from the folder on disk (read-only). */
-function repoCard(c) {
-  const d = c.detect;
-  if (!d) {
-    return h("div", { class: "card" },
-      h("h3", {}, "Repo & git"),
-      emptyBox("no project folder set — add one in Update record"));
-  }
-  if (d.error) {
-    return h("div", { class: "card" },
-      h("h3", {}, "Repo & git"), errBox(d.error));
-  }
-  const remotes = Object.entries(d.remotes || {});
-  return h("div", { class: "card" },
-    h("h3", {}, "Repo & git"),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "folder"),
-      h("span", { class: "v" }, h("code", {}, d.path))),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "git"),
-      h("span", { class: "v" },
-        d.is_git
-          ? h("span", { class: "chip green" }, "repo")
-          : h("span", { class: "chip amber" }, "not git"),
-        d.baseline ? h("span", { class: "pidmono" }, " " + d.baseline) : null)),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "github"),
-      h("span", { class: "v" },
-        d.github_remote
-          ? h("code", {}, d.github_remote)
-          : h("span", { class: "muted" }, "no origin remote"))),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "remotes"),
-      h("span", { class: "v" },
-        remotes.length
-          ? remotes.map(([name, url]) => h("span", {
-              class: "pidmono", style: "display: block",
-            }, name + " → " + url))
-          : h("span", { class: "muted" }, "none"))),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "marker"),
-      h("span", { class: "v" },
-        d.marker
-          ? h("span", { class: "chip green" }, "workbench marker")
-          : h("span", { class: "chip dim" }, "none"))),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "harnesses"),
-      h("span", { class: "v" },
-        Object.entries(d.harnesses || {}).map(([name, on]) =>
-          h("span", { class: "chip " + (on ? "green" : "dim") }, name)))));
-}/** Bounded project intelligence: what's on disk, what runs here. Never
- *  fake-green — every detection names the marker or tool that proved it. */
-function intelCard(c) {
-  const it = c.intel;
-  if (!it) {
-    return h("div", { class: "card" },
-      h("h3", {}, "Project intelligence"),
-      emptyBox("no project folder set"));
-  }
-  if (it.error || !it.exists) {
-    return h("div", { class: "card" },
-      h("h3", {}, "Project intelligence"),
-      errBox(it.error || "folder not found"));
-  }
-  const walk = it.walk || {};
-  const exts = it.extensions || {};
-  const top = it.top || [];
-  const eco = it.ecosystems || {};
-  const ecoBlock = (title, e, tail) => h("div", { class: "eco" },
-    h("div", { class: "eh" },
-      h("b", {}, title),
-      h("span", { class: "chip " + (e && e.detected ? "green" : "dim") },
-        e && e.detected ? "detected" : "absent"),
-      tail || null),
-    e && e.markers && e.markers.length
-      ? h("ul", {}, e.markers.map((m) => h("li", {}, m)))
-      : null);
-  const tool = (t) => !t
-    ? h("span", { class: "muted" }, "?")
-    : h("span", { class: "muted" },
-        t.on_path
-          ? ("on PATH" + (t.version ? " · " + t.version : "")
-             + (t.note ? " · " + t.note : ""))
-          : "not on PATH");
-  const gc = eco.gas_city || {};
-  return h("div", { class: "card" },
-    h("h3", {}, "Project intelligence"),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "scanned"),
-      h("span", { class: "v" },
-        String(walk.files || 0) + " files"
-        + (walk.truncated ? " (capped)" : "")
-        + " · depth-capped, heavy dirs skipped")),
-    top.length ? h("div", { class: "kv" },
-      h("span", { class: "k" }, "top level"),
-      h("span", { class: "v" },
-        top.map((t) => h("span", {
-          class: "chip dim",
-          title: t.kind + (t.bytes != null ? " · " + t.bytes + " B" : ""),
-        }, t.name)),
-        it.top_truncated ? h("span", { class: "muted" }, " …truncated") : null))
-      : null,
-    Object.keys(exts).length ? h("div", { class: "kv" },
-      h("span", { class: "k" }, "extensions"),
-      h("span", { class: "v" },
-        Object.entries(exts).map(([e, n]) =>
-          h("span", { class: "chip dim" }, e + " ×" + n))))
-      : null,
-    h("h4", {}, "Ecosystems"),
-    ecoBlock("AIDLC", eco.aidlc, tool(eco.aidlc && eco.aidlc.tool)),
-    ecoBlock("Beads", eco.beads, null),
-    ecoBlock("Gas City", gc,
-      h("span", {}, tool(gc.tool_gc), " ", tool(gc.tool_bd))),
-    gc.rigs && gc.rigs.length
-      ? h("ul", {}, gc.rigs.map((r) => h("li", {}, r)))
-      : (gc.rig_note
-          ? h("p", { class: "muted", style: "margin: 4px 0 0" }, gc.rig_note)
-          : null));
-}
-
 /**
  * Project Setup Health Check Dashboard — the FIRST card of the stable
  * project view (a project's own view on the Stable channel). A fold card
@@ -2761,9 +1989,7 @@ function intelCard(c) {
  * next re-render (after a run check etc.) recomputes the default from the
  * fresh states. Its stepper is the shared pipelineView in dashboard mode:
  * per-step Validate labels (no disable toggle) and the repo & git facts
- * injected as indented rows under each step (see stepFacts). The
- * Experimental console keeps its own plain Setup pipeline card — left
- * there deliberately, to be built out incrementally.
+ * injected as indented rows under each step (see stepFacts).
  */
 function healthDashboard(steps, pid, c, ident) {
   const all = steps || [];
@@ -2873,10 +2099,9 @@ function healthDashboard(steps, pid, c, ident) {
 
 /**
  * The indented facts row under a stepper step: the repo & git detection —
- * the same read-only facts the Experimental console's Repo & git card
- * reports — tucked under the step it informs, so the dashboard shows the
- * folder's current state without a separate section. The radar step gets
- * the record's crew + registration facts instead.
+ * tucked under the step it informs, so the dashboard shows the folder's
+ * current state without a separate section. The radar step gets the
+ * record's crew + registration facts instead.
  */
 function stepFacts(s, c) {
   const kv = (k, ...vs) => h("div", { class: "kv" },
@@ -2958,8 +2183,7 @@ function bannerStepResults(out) {
  * The setup pipeline as a vertical stepper: status rail + dot per step,
  * name / id / status chip, note underneath, and — when `pid` is given —
  * run and disable actions on the right. Read-only when pid is null.
- * `opts` (all optional) restyles it per caller WITHOUT touching the
- * Experimental console's plain usage: { labels: {stepId: runButtonLabel},
+ * `opts` (all optional) restyles it per caller: { labels: {stepId: runButtonLabel},
  * titles: {stepId: runButtonTooltip}, actions: {stepId: step -> node},
  * hideDisable, facts: step -> node } — the Stable health dashboard uses
  * all five (per-step Fix/Validate labels + tooltips, the git-baseline
@@ -3123,53 +2347,6 @@ function gitFixFlow(pid, proj, ident) {
   return wrap;
 }
 
-function updForm(proj, ident) {
-  const f = (name, label, val) =>
-    h("label", { class: "f" }, label + " ",
-      h("input", { type: "text", name, value: val || "" }));
-  // owner unset + GitHub identities from OAuth in hand -> offer them as a
-  // pick-list (blank included, in case the owner is deliberately empty).
-  // No identities (no token, API down) -> plain text field as before.
-  const ids = ident
-    ? [...new Set([ident.login, ...(ident.orgs || [])].filter(Boolean))] : [];
-  const ownerField = () => {
-    if (proj.repo.owner || !ids.length) {
-      return f("owner", "GitHub owner", proj.repo.owner);
-    }
-    return h("label", { class: "f" }, "GitHub owner ",
-      h("select", { name: "owner" },
-        h("option", { value: "" }, "(blank — leave unset)"),
-        ids.map((v) => h("option", { value: v }, v))),
-      h("span", { class: "hint" },
-        "identities from your GitHub OAuth (Settings → GitHub)"));
-  };
-  return h("form", {
-    onsubmit: async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      try {
-        await api(`/projects/${state.project}/update`, {
-          method: "POST",
-          body: {
-            path: fd.get("path"), owner: fd.get("owner"), repo: fd.get("repo"),
-            baseline: fd.get("baseline"), crew: fd.get("crew"),
-          },
-        });
-        // render() first, then banner() — render replaces root's children,
-        // so a banner prepended before it would be wiped instantly
-        render();
-        banner("project updated", "ok");
-      } catch (err) { banner(err.message); }
-    },
-  },
-    f("path", "Local folder", proj.path),
-    ownerField(),
-    f("repo", "Github Repo Name", proj.repo.repo),
-    f("baseline", "Baseline", proj.repo.baseline),
-    f("crew", "Crew", proj.radar.crew),
-    h("button", {}, "Save"));
-}
-
 // --- generation ---------------------------------------------------------------
 // Harness ids come from the registry (GET /harnesses: built-ins + custom
 // harnesses) — the UI never hardcodes them. The cache is refreshed whenever
@@ -3179,376 +2356,6 @@ let harnessCache = null;
 async function harnessList(force) {
   if (force || !harnessCache) harnessCache = await api("/harnesses");
   return harnessCache;
-}
-
-/** Harness picker: one toggle chip per registry entry. `chosen` is the
- *  live Set of selected ids; the chips redraw on every toggle. */
-function harnessChips(specs, chosen) {
-  const row = h("div", { class: "btnrow", role: "group",
-                         "aria-label": "target harnesses" });
-  const redraw = () => row.replaceChildren(...specs.map((spec) => {
-    const on = chosen.has(spec.id);
-    return h("button", {
-      class: "tab" + (on ? " on" : ""),
-      type: "button",
-      "aria-pressed": String(on),
-      title: spec.id + (spec.kind === "custom" ? " — custom harness" : ""),
-      onclick: () => {
-        on ? chosen.delete(spec.id) : chosen.add(spec.id);
-        redraw();
-      },
-    }, spec.name || spec.id);
-  }));
-  redraw();
-  return row;
-}
-
-/**
- * Loadout + harness selection + generation, on one card. The loadout and
- * harness chips persist to the project record; generate is a per-run
- * override on top of the selection (preview first, then write + commit).
- */
-function configGenerateCard(pid, proj) {
-  const box = h("div", { class: "card" }, loading("config"));
-  Promise.all([api("/loadouts"), harnessList()])
-    .then(([loadouts, specs]) => {
-      const curRef = (proj.loadout || {}).ref || "core";
-      const loSel = h("select", { "aria-label": "loadout" });
-      const ids = loadouts.map((lo) => lo.id);
-      if (!ids.includes(curRef)) ids.unshift(curRef); // defensive: keep current visible
-      loSel.replaceChildren(...ids.map((id) => {
-        const lo = loadouts.find((l) => l.id === id);
-        return h("option", { value: id }, (lo && lo.name) || id);
-      }));
-      loSel.value = curRef;
-      const saveLo = h("button", {}, "Save loadout");
-      saveLo.onclick = async () => {
-        try {
-          await api(`/loadouts/${encodeURIComponent(loSel.value)}/assign`, {
-            method: "POST", body: { project: proj.id },
-          });
-          banner("loadout assigned: " + loSel.value, "ok");
-          render();
-        } catch (e) { banner(e.message); }
-      };
-
-      // harness selection — persisted on the project record; the generate
-      // chips below default to it (an explicit pick there is per-run only)
-      const chosen = new Set(proj.harnesses || ["universal"]);
-      const saveH = h("button", {}, "Save harnesses");
-      saveH.onclick = async () => {
-        try {
-          await api(`/projects/${proj.id}/update`, {
-            method: "POST", body: { harnesses: [...chosen] },
-          });
-          banner(chosen.size
-            ? "harnesses saved: " + [...chosen].join(", ")
-            : "harnesses saved (empty falls back to universal)", "ok");
-          render();
-        } catch (e) { banner(e.message); }
-      };
-
-      // generate: preview exactly what lands where, then write + commit
-      const preview = h("div", {});
-      const confirmSlot = h("span", { class: "btnrow" });
-      const runBtn = h("button", { disabled: "disabled" }, "preview first");
-      let lastPlan = null;
-      const doPreview = async () => {
-        if (!chosen.size) { banner("pick at least one harness"); return; }
-        preview.replaceChildren(loading("preview"));
-        runBtn.disabled = true;
-        runBtn.textContent = "preview first";
-        lastPlan = null;
-        try {
-          const plan = await api("/generate/preview", {
-            method: "POST",
-            body: { project: proj.id, harnesses: [...chosen] },
-          });
-          lastPlan = plan;
-          preview.replaceChildren(
-            h("h4", {}, "Generate preview"),
-            h("p", { class: "muted" },
-              "loadout " + plan.loadout + " · " + plan.items + " items · " +
-              plan.files.length + " files across: " + plan.harnesses.join(", ")),
-            plan.files.length
-              ? h("div", { class: "tblwrap" },
-                  h("table", {},
-                    h("tr", {}, h("th", { scope: "col" }, "path"),
-                      h("th", { scope: "col" }, "emitter")),
-                    plan.files.map((f) => h("tr", {},
-                      h("td", {}, f.path), h("td", { class: "muted" }, f.emitter)))))
-              : emptyBox("no files — the loadout resolved to zero items"),
-            h("div", { class: "btnrow" }, runBtn, confirmSlot));
-          runBtn.disabled = false;
-          runBtn.textContent = "write + commit";
-        } catch (e) {
-          preview.replaceChildren(errBox(e.message));
-        }
-      };
-      runBtn.onclick = () => {
-        if (!lastPlan) return;
-        confirmSlot.replaceChildren(confirmRow(
-          "Write " + lastPlan.files.length + " files into the project and git-commit?",
-          "yes, write", async () => {
-            confirmSlot.replaceChildren();
-            try {
-              const r = await api("/generate/run", {
-                method: "POST",
-                body: { project: pid, harnesses: lastPlan.harnesses },
-              });
-              banner("generated: " + r.written.length + " files" +
-                (r.committed ? " (committed)" : ""), "ok");
-              render();
-            } catch (e) { banner(e.message); }
-          }));
-      };
-
-      box.replaceChildren(
-        h("h3", {}, "Loadout & harnesses"),
-        h("label", { class: "f" }, "Loadout ", loSel, " ", saveLo),
-        h("h4", {}, "Target harnesses"),
-        harnessChips(specs, chosen),
-        h("div", { class: "btnrow" }, saveH,
-          h("span", { class: "muted" },
-            chosen.size ? "" : "empty selection falls back to universal")),
-        h("h4", {}, "Generate harness files"),
-        h("p", { class: "muted" },
-          "Compose the loadout into harness-specific files — the chips "
-          + "default to the project's own selection; preview shows exactly "
-          + "what lands where, writing commits to git."),
-        h("div", { class: "btnrow" },
-          h("button", { onclick: doPreview }, "preview")),
-        preview);
-    })
-    .catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
-}/**
- * Provisioning: pick the approach, save it on the record, run it on demand.
- * The live status comes from the console fetch (c.provision) — no second
- * round-trip; save/run re-render the whole console so nothing goes stale.
- */
-function provisionCard(pid, proj, c) {
-  const prov = proj.provisioning || {};
-  const approachSel = h("select", { "aria-label": "provisioning approach" },
-    h("option", { value: "" }, "none — unprovisioned"),
-    h("option", { value: "config-emit" },
-      "config-emit — emit the harness config into the project"),
-    h("option", { value: "aidlc" },
-      "aidlc — deploy the AIDLC scaffold from a source"),
-    h("option", { value: "gas-city" },
-      "gas-city — gc/bd rig setup + workflow verification "
-      + "(only while NOT radar-connected)"));
-  approachSel.value = prov.approach || "";
-  const src = prov.source || {};
-  const srcKind = h("select", { "aria-label": "aidlc source kind" },
-    h("option", { value: "path" }, "local path"),
-    h("option", { value: "git" }, "git repo"));
-  srcKind.value = src.kind || "path";
-  const srcPath = h("input", { type: "text", value: src.path || "",
-    placeholder: "folder holding the scaffold" });
-  const srcUrl = h("input", { type: "text", value: src.url || "",
-    placeholder: "https://github.com/<owner>/<scaffold>.git" });
-  const aidlcFields = h("div", { class: "f", style: "display: none" },
-    "source ", srcKind, " ", srcPath, " ", srcUrl);
-  const syncFields = () => {
-    const aidlc = approachSel.value === "aidlc";
-    aidlcFields.style.display = aidlc ? "" : "none";
-    if (aidlc) {
-      srcPath.style.display = srcKind.value === "path" ? "" : "none";
-      srcUrl.style.display = srcKind.value === "git" ? "" : "none";
-    }
-  };
-  approachSel.addEventListener("change", syncFields);
-  srcKind.addEventListener("change", syncFields);
-  syncFields();
-
-  const saveBtn = h("button", {}, "Save provisioning");
-  saveBtn.onclick = async () => {
-    const approach = approachSel.value;
-    let block = null;
-    if (approach === "config-emit" || approach === "gas-city") {
-      block = { approach };
-    } else if (approach === "aidlc") {
-      block = {
-        approach: "aidlc",
-        source: srcKind.value === "git"
-          ? { kind: "git", url: srcUrl.value.trim() }
-          : { kind: "path", path: srcPath.value.trim() },
-      };
-    }
-    try {
-      await api(`/projects/${pid}/update`, {
-        method: "POST", body: { provisioning: block },
-      });
-      // render() first, then banner() — render replaces root's children
-      render();
-      banner(block ? "provisioning set: " + block.approach
-        : "provisioning removed (unprovisioned)", "ok");
-    } catch (e) { banner(e.message); }
-  };
-
-  // provisioning is NOT a setup step anymore: this dedicated route runs
-  // the configured approach and returns a single {status, note}.
-  const runBtn = h("button", { class: "ghost" }, "Run provisioning");
-  runBtn.onclick = async () => {
-    runBtn.disabled = true;
-    try {
-      const r = await api(`/projects/${pid}/provision/run`,
-        { method: "POST" });
-      render();
-      banner("provisioning: " + (r.status || "?")
-        + (r.note ? " — " + r.note : ""),
-        r.status === "done" ? "ok" : r.status === "failed" ? "error" : "warn");
-    } catch (e) { banner(e.message); }
-    finally { runBtn.disabled = false; }
-  };
-
-  return h("div", { class: "card" },
-    h("h3", {}, "Provisioning"),
-    h("p", { class: "muted" },
-      "Optional per-project configuration — none means unprovisioned. "
-      + "config-emit writes the loadout/harness config into the project "
-      + "folder; aidlc deploys a scaffold from a per-project source; "
-      + "gas-city sets up a gc/bd rig and is only offered while the "
-      + "project is NOT connected in Issue Radar (the live check decides "
-      + "— a radar-connected project refuses the run)."),
-    h("label", { class: "f" }, "Approach ", approachSel),
-    aidlcFields,
-    h("div", { class: "btnrow" }, saveBtn, runBtn),
-    h("h4", {}, "Live status"),
-    provisionStatus(c.provision || {}));
-}
-
-function provisionStatus(d) {
-  const cls = { done: "green", failed: "red", "needs-run": "amber" }[d.status]
-    || "dim";
-  const meta = d.meta || {};
-  const bits = [];
-  if (meta.emitted_at) bits.push("emitted " + shortTs(meta.emitted_at));
-  if (meta.deployed_at) bits.push("deployed " + shortTs(meta.deployed_at));
-  if (d.meta_files != null) {
-    bits.push(d.meta_files + " workbench-owned file"
-      + (d.meta_files === 1 ? "" : "s"));
-  }
-  if (meta.source && (meta.source.url || meta.source.path)) {
-    bits.push("source: " + (meta.source.url || meta.source.path));
-  }
-  return h("div", {},
-    h("span", { class: "chip " + cls }, d.status),
-    d.approach ? h("span", { class: "pidmono" }, " " + d.approach) : null,
-    h("p", { class: "muted" }, d.note || ""),
-    bits.length ? h("p", { class: "muted" }, bits.join(" · ")) : null);
-}
-
-/** Danger zone: drop the record; the folder's fate is always stated. */
-function dangerCard(proj) {
-  return h("div", {},
-    h("p", { class: "muted" },
-      "Drops the record from the workbench. The local folder is never "
-      + "touched unless you explicitly choose to delete it — that takes "
-      + "typing the project id."),
-    removeFlow(proj.id, proj.path, async (deleteFiles) => {
-      const r = await api(`/projects/${proj.id}/remove`, {
-        method: "POST", body: { delete_files: deleteFiles } });
-      // render() first, then banner() — render replaces root's children
-      state.project = null;
-      state.tab = state.experimental ? "experimental" : "stable";
-      state.expSub = "projects";
-      render();
-      banner("removed " + (r.name || r.removed) + " — " + r.files, "ok");
-    }));
-}
-
-// --- workflow (durable DAG) ----------------------------------------------------
-function workflowView() {
-  const box = h("div", {}, loading("workflow"));
-  const ta = h("textarea", { rows: "14", "aria-label": "workflow graph JSON" },
-    JSON.stringify({
-      nodes: [
-        { id: "start", type: "trigger" },
-        { id: "work", type: "llm", data: { prompt: "…"} },
-      ],
-      edges: [{ from: "start", to: "work" }],
-    }, null, 2));
-  api("/workflow/runs?project=" + state.project)
-    .then((runs) => {
-      const runRow = (r) => {
-        const act = h("td", { class: "btnrow", style: "margin:0" });
-        act.append(h("button", {
-          onclick: async () => {
-            try {
-              const rr = await api("/workflow/step", {
-                method: "POST", body: { run: r.id } });
-              banner("run " + rr.id + " → " + rr.status, "ok");
-              render();
-            } catch (e) { banner(e.message); }
-          },
-        }, "step"));
-        if (r.status === "waiting-approval") {
-          act.append(h("button", {
-            onclick: () => act.replaceChildren(inlineAsk("dev", "approve",
-              async (by) => {
-                try {
-                  const rr = await api("/workflow/approve", {
-                    method: "POST", body: { run: r.id, by } });
-                  banner("run " + rr.id + " → " + rr.status, "ok");
-                  render();
-                } catch (e) { banner(e.message); }
-              })),
-          }, "approve"));
-        }
-        return h("tr", {},
-          h("td", { class: "muted" }, r.id),
-          h("td", { class: "st-" + r.status }, r.status),
-          h("td", {}, h("span", { class: "btnrow", style: "margin:0" },
-            Object.entries(r.nodes || {}).map(([nid, st]) =>
-              h("span", {
-                class: "chip " + (st.status === "done" ? "green"
-                  : st.status === "failed" ? "red" : "dim"),
-                title: nid + ": " + st.status }, nid)))),
-          act);
-      };
-      box.replaceChildren(
-        h("p", { class: "muted" },
-          "Node types: trigger · llm (127.0.0.1:1234) · http · code · logic · human-approve. " +
-          "Runs resume across sessions; a node's input hash prevents re-firing succeeded work."),
-        h("details", {}, h("summary", {}, "Edit graph JSON"), ta),
-        h("div", { class: "btnrow" },
-          h("button", {
-            onclick: async () => {
-              try {
-                const g = JSON.parse(ta.value);
-                await api("/workflow/graph", {
-                  method: "POST",
-                  body: { project: state.project, graph: g },
-                });
-                banner("graph saved", "ok");
-              } catch (e) { banner(e.message); }
-            },
-          }, "save graph"),
-          h("button", {
-            onclick: async () => {
-              try {
-                const r = await api("/workflow/start", {
-                  method: "POST", body: { project: state.project },
-                });
-                banner("run " + r.id + " → " + r.status, "ok");
-                render();
-              } catch (e) { banner(e.message); }
-            },
-          }, "start run")),
-        h("h4", {}, "runs (" + runs.length + ")"),
-        runs.length
-          ? h("div", { class: "tblwrap" },
-              h("table", {},
-                h("tr", {}, h("th", { scope: "col" }, "run"),
-                  h("th", { scope: "col" }, "status"),
-                  h("th", { scope: "col" }, "nodes"), h("th", { scope: "col" }, "")),
-                runs.map(runRow)))
-          : emptyBox("no runs yet — save a graph, then start a run"));
-    })
-    .catch((e) => box.replaceChildren(errBox(e.message)));
-  return box;
 }
 
 // --- library (WS2) -------------------------------------------------------------
@@ -4386,9 +3193,7 @@ function settingsTab() {
   reg("workflow.model_custom", modelCustom);
 
   // "AI Agent Endpoint Settings" — the LLM model + inference endpoint the
-  // foreman, llm nodes and the model list read from. Named for what it
-  // configures, not for the durable-DAG workflow engine (which keeps its
-  // own drawer in the Experimental console).
+  // foreman and the model list read from. Named for what it configures.
   const wf = h("div", { class: "card" },
     h("h3", {}, "AI Agent Endpoint Settings"),
     h("div", { class: "modelrow" }, "LLM model",
@@ -4405,8 +3210,7 @@ function settingsTab() {
   );
   // The master switch for the Experimental channel. Off by default: the
   // app opens on the Stable channel (the Issue Radar project importer);
-  // turning this on adds the Experimental tab with every pre-existing
-  // feature behind it.
+  // turning this on adds the Experimental tab (the library + the foreman).
   const expCard = h("div", { class: "card" },
     h("h3", {}, "Experimental"),
     h("label", { class: "f" }, "Enable experimental features ",
@@ -4416,8 +3220,7 @@ function settingsTab() {
     h("p", { class: "hint" },
       "off by default — the app opens on the Stable channel (the Issue "
       + "Radar project importer). Turning this on adds the Experimental "
-      + "tab, where every pre-existing feature lives: the project "
-      + "registry, the library, and the foreman."));
+      + "tab, where the library and the foreman live."));
   const adv = h("details", {},
     h("summary", {}, "Advanced — raw JSON"),
     raw);

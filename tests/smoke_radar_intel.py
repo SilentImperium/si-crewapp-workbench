@@ -1,8 +1,8 @@
 """Smoke test: WS1 — the one-click Issue Radar registration (locked,
 additive read-modify-write; refused when GitHub definitively says the
 repo doesn't exist — the importer's real-repo rule, one-click edition),
-read-only crew discovery, project intel, the project console route, and
-the gas-town -> gas-city store migration.
+read-only crew discovery, the project console route, and the
+provisioning-removal store migration.
 
 Run from repo root:  python tests/smoke_radar_intel.py
 """
@@ -22,8 +22,6 @@ os.environ["KIROCREW_HOME"] = CREW_HOME
 
 import api          # noqa: E402
 import github       # noqa: E402
-import intel        # noqa: E402
-import projects     # noqa: E402
 import radar        # noqa: E402
 
 DATA = tempfile.mkdtemp(prefix="siwb-radar-data-")
@@ -362,63 +360,25 @@ try:
     st, cons = api.dispatch("GET", "/projects/radar-proj/console")
     check("console: 200 + all sections",
           st == 200 and all(k in cons for k in
-                            ("project", "state", "detect", "intel",
-                             "radar", "provision")), str(cons)[:200])
+                            ("project", "state", "detect", "radar")),
+          str(cons)[:200])
+    check("console: no intel/provision sections",
+          st == 200 and "intel" not in cons and "provision" not in cons,
+          str(cons)[:200])
     check("console: radar section live",
           cons["radar"]["connected"] is True
           and cons["radar"]["entry"] is not None
           and len(cons["radar"]["crews"]) == 1, str(cons["radar"])[:200])
-    check("console: intel scanned the folder",
-          cons["intel"]["exists"] is True
-          and any(t["name"] == "main.py" for t in cons["intel"]["top"]),
-          str(cons["intel"])[:200])
-    check("console: detect + provision sections",
-          cons["detect"]["is_git"] is False
-          and cons["provision"]["status"] == "unprovisioned",
-          str(cons)[:200])
+    check("console: detect section",
+          cons["detect"]["is_git"] is False,
+          str(cons.get("detect"))[:200])
     st, _ = api.dispatch("GET", "/projects/no-such/console")
     check("console: unknown project -> 404", st == 404)
 
-    # --- 8. intel: ecosystem detection + honest misses ------------------------
-    p_intel = mkdir("intelproj")
-    os.makedirs(os.path.join(p_intel, ".aidlc"), exist_ok=True)
-    with open(os.path.join(p_intel, ".aidlc", "onboarding.md"), "w",
-              encoding="utf-8") as f:
-        f.write("# aidlc\n")
-    with open(os.path.join(p_intel, "aidlc.settings.json"), "w",
-              encoding="utf-8") as f:
-        f.write("{}\n")
-    os.makedirs(os.path.join(p_intel, ".beads"), exist_ok=True)
-    with open(os.path.join(p_intel, "beads.jsonl"), "w",
-              encoding="utf-8") as f:
-        f.write("{}\n")
-    for i in range(3):
-        with open(os.path.join(p_intel, "mod%d.py" % i), "w",
-                  encoding="utf-8") as f:
-            f.write("x = %d\n" % i)
-    with open(os.path.join(p_intel, "README.md"), "w",
-              encoding="utf-8") as f:
-        f.write("# readme\n")
-    scan = intel.scan(p_intel)
-    eco = scan.get("ecosystems") or {}
-    check("intel: aidlc detected via markers",
-          eco.get("aidlc", {}).get("detected") is True
-          and ".aidlc" in eco["aidlc"]["markers"], str(eco.get("aidlc")))
-    check("intel: beads detected via markers",
-          eco.get("beads", {}).get("detected") is True
-          and ".beads" in eco["beads"]["markers"], str(eco.get("beads")))
-    check("intel: extension census",
-          scan.get("extensions", {}).get("py") == 3, str(scan.get("extensions")))
-    miss = intel.scan(os.path.join(WORK, "no-such-dir"))
-    check("intel: missing folder -> honest miss",
-          miss.get("exists") is False and "not a directory" in
-          miss.get("error", ""), str(miss))
-    none = intel.scan("")
-    check("intel: no folder set -> honest miss",
-          none.get("exists") is False and "no project folder set"
-          in none.get("error", ""), str(none))
-
-    # --- 9. gas-city store migration (runs last: re-inits the store) ----------
+    # --- 9. provisioning-removal store migration (runs last: re-inits
+    # the store) — the provisioning STEP is stripped so the setup pipeline
+    # never renders it; a legacy provisioning CONFIG block on an old record
+    # is dormant and left alone (nothing reads it anymore) ----------------------
     DATA2 = tempfile.mkdtemp(prefix="siwb-radar-data2-")
     old_store = {
         "version": 1,
@@ -453,9 +413,9 @@ try:
     api.init(DATA2)
     st, projs = api.dispatch("GET", "/projects")
     old = (projs or [{}])[0]
-    check("migration: gas-town -> gas-city on existing store",
-          st == 200 and old["provisioning"]["approach"] == "gas-city",
-          str(old.get("provisioning")))
+    check("migration: legacy provisioning block left dormant (untouched)",
+          st == 200 and (old.get("provisioning") or {}).get("approach")
+          == "gas-town", str(old.get("provisioning")))
     names = {s["id"]: s["name"] for s in old.get("steps", [])}
     check("migration: stale provisioning step stripped, radar name refreshed",
           "provisioning" not in names

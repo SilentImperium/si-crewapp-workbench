@@ -31,29 +31,24 @@ on the workbench directly through your tools.
 
 The workbench tracks:
 - projects (code repos / work sites) — the first-class citizens. Each
-  project carries its own loadout reference, its target harnesses, and an
-  OPTIONAL provisioning config (config-emit / aidlc / gas-city; null =
-  unprovisioned). Setup pipeline: git baseline, Issue Radar connection;
-  dependency chips reflect live state. Provisioning is NOT a pipeline
-  step — it is config you run on demand (run_provision).
-- a component library with loadouts, and harness config generation from it
+  project carries its GitHub owner/repo, its local folder, and its target
+  harnesses. Setup pipeline: git baseline, Issue Radar connection; the
+  dependency chips reflect live state.
 - a harness registry: built-ins (universal, kiro, claude-code, opencode,
   codex, roo, cursor, gemini-cli, cline) are fixed; custom harnesses are
-  CRUD-able
-  (universal plan shape at the harness's own file names)
-- resumable workflow runs
+  managed in Settings
+- a component library (items + loadouts) in its own tab, versioned as a
+  git repo
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
 watching them. The workbench reads Issue Radar's registry live; its
 writes are repo registration + crew creation there (locked, additive,
-live-verified), and — on an explicit instruction — deregistration (removes
-only this project's row) and crew retirement (sets retired_at; the record
-stays on disk). It never edits or removes Issue Radar's other rows.
+live-verified). It never edits or removes Issue Radar's other rows.
 
 Rules of the site:
 - Read state with tools before you act; never guess ids. get_console is
-  the whole project in one fetch (pipeline, git, intel, radar,
-  provisioning); get_intel is the bounded scan on its own.
+  the whole project in one fetch: live-verified pipeline, git + harness
+  facts, Issue Radar registry and crews.
 - Issue Radar registration is one click (register_radar): locked,
   additive, live-verified. It needs the record's owner + repo — ask for
   them if missing, then register.
@@ -61,40 +56,14 @@ Rules of the site:
 - You can ask questions: the operator replies in this same chat window,
   in a later turn. If a value you need is missing (a project's GitHub
   owner/repo, a local folder, a branch), ask for it, wait for the answer,
-  then set it and carry on. Never send the operator to a form in the UI
-  when you have a tool that does the job.
-- A project record is patchable in place. create_project rejecting an
-  existing id ("already exists") is not a dead end: use update_project to
-  set the missing fields (owner, repo, path, baseline, crew), then re-run
-  the step that needed them. The same patch carries harnesses (the target
-  harness ids) and provisioning.
-- Provisioning rules (read these before you act):
-  - provisioning null means unprovisioned — that is a valid state, never
-    "fix" it by inventing an approach the operator did not ask for.
-  - gas-city is mutually exclusive with Issue Radar: the live check
-    decides. A radar-connected project REFUSES the gas-city run; offer
-    config-emit or aidlc instead.
-  - aidlc deploys only from the project's own source (a git repo or a
-    local path) — there is no global default; without a source the run
-    fails with a clear note.
-  - provisioning is run on demand with run_provision (it is not a setup
-    step). It is live-verified (hash drift detection); get_provision
-    shows the truth, never a stale "done".
-- Harness registry rules: built-in ids may never be shadowed, and
-  built-ins can't be edited or deleted — the tools say so when you try.
-  Custom harnesses are workbench configuration, not library items.
-- Generation: preview shows exactly what lands where; run writes the
-  files and git-commits them into the project repo. Targets default to
-  the project's own harnesses; pass harnesses only for a one-off.
-- The workflow approve action carries HUMAN approval. Only call it when
-  the operator explicitly says to approve.
-- Removing a project is fine; deleting its local files is not. Never pass
-  delete_files=true unless the operator explicitly says the files should go
-  too — and name the folder you are about to wipe before you do it.
-- Deregister (deregister_project) is the polite exit: it removes the
-  project from the workbench registry, removes its row from Issue Radar,
-  and retires its crews (records kept on disk). The local folder is never
-  touched. Only on explicit operator instruction — name the project first.
+  then set it and carry on.
+- A project record is patchable in place (update_project): set the
+  missing fields (owner, repo, path, baseline, crew, harnesses), then
+  re-run the setup step that needed them.
+- The setup pipeline runs one step at a time (setup_step): git-baseline,
+  then radar-onboard. The console shows what is done and what waits.
+- Minting and retiring projects is the Stable project list's job: you
+  read and patch records, you do not create or remove them.
 - Report what you did: ids, states, and errors verbatim.
 - If a tool fails, read the error, correct the cause, and retry at most once.
 - Be terse and direct like a good foreman. No filler, no cheerleading.
@@ -115,110 +84,22 @@ def _fn(name, description, properties, required=()):
 
 _S = {"type": "string"}
 TOOLS = [
-    _fn("get_overview",
-        "Snapshot of the whole workbench: project ids, recent runs, and "
-        "the model in use.",
-        {}),
     _fn("list_projects", "List all projects.", {}),
     _fn("get_project", "One project's full record.",
         {"project": _S}, ("project",)),
-    _fn("create_project",
-        "Create a project (id is derived from the name). With no owner "
-        "given, the settings default owner (github.default_owner) is used "
-        "when set. Optional: harnesses (target harness ids) and "
-        "provisioning ({approach: config-emit|aidlc|gas-city, source?}).",
-        {"name": _S, "owner": _S, "repo": _S, "path": _S, "type": _S,
-         "harnesses": {"type": "array", "items": _S},
-         "provisioning": {"type": "object"}},
-        ("name",)),
-    _fn("github_identity",
-        "Discover the authenticated GitHub user and the organisations they "
-        "belong to, using the stored token (read-only; needs a token).", {}),
     _fn("update_project",
         "Merge fields into an existing project record (path, owner, repo, "
-        "baseline, crew, harnesses, provisioning). Fixes a project in place "
-        "— this is how you recover when create_project says 'already "
-        "exists': ask the operator for the missing owner/repo, set them "
-        "here, then re-run the setup step. harnesses: null removes them "
-        "(falls back to universal); provisioning: null un-provisions. "
-        "Never delete/recreate.",
+        "baseline, crew, harnesses). Fixes a project in place — set the "
+        "missing fields, then re-run the setup step that needed them. "
+        "harnesses: null removes them (falls back to universal). Never "
+        "delete/recreate.",
         {"project": _S, "path": _S, "owner": _S, "repo": _S,
          "baseline": _S, "crew": _S,
-         "harnesses": {"type": "array", "items": _S},
-         "provisioning": {"type": "object"}},
+         "harnesses": {"type": "array", "items": _S}},
         ("project",)),
-    _fn("import_project",
-        "Import a local folder as a project: detects git/origin/radar state, "
-        "git-inits a plain folder so the setup pipeline can run, and plans "
-        "only the missing steps.",
-        {"path": _S}, ("path",)),
-    _fn("remove_project",
-        "Remove a project from the workbench. Its local folder is KEPT by "
-        "default; delete_files=true wipes the folder too — irreversible, so "
-        "only on explicit operator instruction.",
-        {"project": _S, "delete_files": {"type": "boolean"}}, ("project",)),
-    _fn("deregister_project",
-        "Take a project out of circulation: removes it from the workbench "
-        "registry, removes its row from Issue Radar's registry, and retires "
-        "its crews (records kept on disk, hidden from the crew list). The "
-        "local folder is NEVER touched. Only on explicit operator "
-        "instruction.",
-        {"project": _S}, ("project",)),
-    _fn("start_workflow",
-        "Start a workflow run for a project (needs a saved graph).",
-        {"project": _S}),
-    _fn("step_workflow", "Advance a run one resumable execution pass.",
-        {"run": _S}, ("run",)),
-    _fn("approve_workflow",
-        "Record human approval on a workflow run — only on explicit "
-        "operator instruction.",
-        {"run": _S}, ("run",)),
-    _fn("list_runs", "Workflow runs, optionally by project.",
-        {"project": _S}),
-    _fn("setup_step", "Run one project setup step.",
+    _fn("setup_step", "Run one project setup step (git-baseline, "
+        "radar-onboard).",
         {"project": _S, "step": _S}, ("project", "step")),
-    _fn("list_harnesses",
-        "The harness registry: built-ins + custom harnesses (id, name, "
-        "kind, capabilities).", {}),
-    _fn("add_harness",
-        "Add a custom harness — the universal plan shape at the harness's "
-        "own file names (form entry, zero code). id is optional (derived "
-        "from name); built-in ids may never be shadowed.",
-        {"name": _S, "id": _S, "rules_file": _S, "skills_dir": _S,
-         "mcp_file": _S}, ("name",)),
-    _fn("edit_harness",
-        "Edit a custom harness (name, rules_file, skills_dir, mcp_file). "
-        "Built-ins are not editable.",
-        {"id": _S, "name": _S, "rules_file": _S, "skills_dir": _S,
-         "mcp_file": _S}, ("id",)),
-    _fn("delete_harness",
-        "Delete a custom harness. Built-ins are not deletable.",
-        {"id": _S}, ("id",)),
-    _fn("get_provision",
-        "A project's provisioning detail: configured approach + live "
-        "status (unprovisioned | needs-run | done | failed), note, and "
-        "meta summary when one exists. Always live — never stale.",
-        {"project": _S}, ("project",)),
-    _fn("run_provision",
-        "Run the project's configured provisioning approach (config-emit | "
-        "aidlc | gas-city). null config = an honest unprovisioned note; "
-        "gas-city is gated on the live radar check. Returns {status, note}.",
-        {"project": _S}, ("project",)),
-    _fn("list_loadouts", "Loadouts with their resolved item ids.", {}),
-    _fn("assign_loadout",
-        "Assign a loadout to a project (the project's loadout reference).",
-        {"project": _S, "loadout": _S}, ("project", "loadout")),
-    _fn("generate_preview",
-        "File plan for a project's loadout composed into harness-specific "
-        "files. Targets default to the project's own harnesses; pass "
-        "harnesses only for a one-off run.",
-        {"project": _S, "harnesses": {"type": "array", "items": _S}},
-        ("project",)),
-    _fn("generate_run",
-        "Write the generation plan into the project folder and git-commit "
-        "it. Targets default to the project's own harnesses.",
-        {"project": _S, "harnesses": {"type": "array", "items": _S}},
-        ("project",)),
     _fn("register_radar",
         "One-click Issue Radar registration for a project (owner + repo "
         "must be on the record): locked, additive, live-verified write "
@@ -226,13 +107,7 @@ TOOLS = [
         {"project": _S}, ("project",)),
     _fn("get_console",
         "The one-page project console in one fetch: live-verified "
-        "pipeline, git + harness facts, bounded intel scan, Issue Radar "
-        "registry/crews, provisioning detail.",
-        {"project": _S}, ("project",)),
-    _fn("get_intel",
-        "Bounded project intelligence only — file walk count, top-level "
-        "entries, extension census, ecosystems (aidlc / beads / gas "
-        "city). The intel section of the console, without the rest.",
+        "pipeline, git + harness facts, Issue Radar registry/crews.",
         {"project": _S}, ("project",)),
     _fn("update_settings",
         "Merge a patch into settings, e.g. {\"github\": "
@@ -337,20 +212,7 @@ def _execute(name, args, dispatch):
     """Map one tool call onto the workbench route table. Returns
     (status, payload) straight from api.dispatch."""
     a = args or {}
-    proj = a.get("project") or ""
-    qs = ("?project=" + urllib.parse.quote(proj)) if proj else ""
 
-    if name == "get_overview":
-        _, settings = dispatch("GET", "/settings")
-        _, projects = dispatch("GET", "/projects")
-        _, runs = dispatch("GET", "/workflow/runs")
-        ws = (settings or {}).get("workflow") or {}
-        return 200, {
-            "projects": [p.get("id") for p in projects or []],
-            "runs": [{"id": r.get("id"), "status": r.get("status")}
-                     for r in (runs or [])][-10:],
-            "model": ws.get("model"),
-        }
     if name == "list_projects":
         return dispatch("GET", "/projects")
     if name == "get_project":
@@ -358,67 +220,21 @@ def _execute(name, args, dispatch):
         if not pid:
             return 400, {"error": "project required"}
         return dispatch("GET", "/projects/" + urllib.parse.quote(pid))
-    if name == "create_project":
-        spec = {k: a[k] for k in ("name", "owner", "repo", "path", "type")
-                if a.get(k)}
-        if a.get("harnesses"):
-            spec["harnesses"] = a["harnesses"]
-        if a.get("provisioning"):
-            spec["provisioning"] = a["provisioning"]
-        return dispatch("POST", "/projects", spec)
-    if name == "github_identity":
-        return dispatch("GET", "/github/identity")
     if name == "update_project":
         pid = a.get("project") or ""
         if not pid:
             return 400, {"error": "project required"}
         patch = {k: a[k] for k in ("path", "owner", "repo", "baseline", "crew")
                  if a.get(k) is not None}
-        # explicit nulls are meaningful: harnesses null -> universal default,
-        # provisioning null -> un-provisioned. Only keys present in the call
-        # ride along.
+        # explicit nulls are meaningful: harnesses null -> universal default.
+        # Only keys present in the call ride along.
         if "harnesses" in a:
             patch["harnesses"] = a["harnesses"]
-        if "provisioning" in a:
-            patch["provisioning"] = a["provisioning"]
         if not patch:
             return 400, {"error": "nothing to update "
-                                  "(path/owner/repo/baseline/crew/"
-                                  "harnesses/provisioning)"}
+                                  "(path/owner/repo/baseline/crew/harnesses)"}
         return dispatch("POST",
                         "/projects/%s/update" % urllib.parse.quote(pid), patch)
-    if name == "import_project":
-        fpath = a.get("path") or ""
-        if not fpath:
-            return 400, {"error": "path required"}
-        return dispatch("POST", "/projects/import", {"path": fpath})
-    if name == "remove_project":
-        pid = a.get("project") or ""
-        if not pid:
-            return 400, {"error": "project required"}
-        return dispatch("POST",
-                        "/projects/%s/remove" % urllib.parse.quote(pid),
-                        {"delete_files": bool(a.get("delete_files"))})
-    if name == "deregister_project":
-        pid = a.get("project") or ""
-        if not pid:
-            return 400, {"error": "project required"}
-        return dispatch("POST",
-                        "/projects/%s/deregister" % urllib.parse.quote(pid),
-                        {})
-    if name == "start_workflow":
-        return dispatch("POST", "/workflow/start", {"project": proj or None})
-    if name == "step_workflow":
-        if not a.get("run"):
-            return 400, {"error": "run required"}
-        return dispatch("POST", "/workflow/step", {"run": a.get("run")})
-    if name == "approve_workflow":
-        if not a.get("run"):
-            return 400, {"error": "run required"}
-        return dispatch("POST", "/workflow/approve",
-                        {"run": a.get("run"), "by": "foreman"})
-    if name == "list_runs":
-        return dispatch("GET", "/workflow/runs" + qs)
     if name == "setup_step":
         pid = a.get("project") or ""
         if not pid or not a.get("step"):
@@ -426,68 +242,6 @@ def _execute(name, args, dispatch):
         return dispatch("POST",
                         "/projects/%s/setup/run" % urllib.parse.quote(pid),
                         {"step": a.get("step")})
-    if name == "list_harnesses":
-        return dispatch("GET", "/harnesses")
-    if name == "add_harness":
-        if not (a.get("name") or "").strip():
-            return 400, {"error": "name required"}
-        body = {k: a[k] for k in ("name", "id", "rules_file", "skills_dir",
-                                  "mcp_file") if a.get(k)}
-        return dispatch("POST", "/harnesses", body)
-    if name == "edit_harness":
-        hid = a.get("id") or ""
-        if not hid:
-            return 400, {"error": "id required"}
-        body = {k: a[k] for k in ("name", "rules_file", "skills_dir",
-                                  "mcp_file") if a.get(k) is not None}
-        if not body:
-            return 400, {"error": "nothing to edit (name/rules_file/"
-                                  "skills_dir/mcp_file)"}
-        return dispatch("POST", "/harnesses/" + urllib.parse.quote(hid), body)
-    if name == "delete_harness":
-        hid = a.get("id") or ""
-        if not hid:
-            return 400, {"error": "id required"}
-        return dispatch("DELETE", "/harnesses/" + urllib.parse.quote(hid))
-    if name == "get_provision":
-        pid = a.get("project") or ""
-        if not pid:
-            return 400, {"error": "project required"}
-        return dispatch("GET",
-                        "/projects/%s/provision" % urllib.parse.quote(pid))
-    if name == "run_provision":
-        pid = a.get("project") or ""
-        if not pid:
-            return 400, {"error": "project required"}
-        return dispatch("POST",
-                        "/projects/%s/provision/run"
-                        % urllib.parse.quote(pid), None)
-    if name == "list_loadouts":
-        return dispatch("GET", "/loadouts")
-    if name == "assign_loadout":
-        pid = a.get("project") or ""
-        lid = a.get("loadout") or ""
-        if not pid or not lid:
-            return 400, {"error": "project and loadout required"}
-        return dispatch("POST",
-                        "/loadouts/%s/assign" % urllib.parse.quote(lid),
-                        {"project": pid})
-    if name == "generate_preview":
-        pid = a.get("project") or ""
-        if not pid:
-            return 400, {"error": "project required"}
-        body = {"project": pid}
-        if a.get("harnesses"):
-            body["harnesses"] = a["harnesses"]
-        return dispatch("POST", "/generate/preview", body)
-    if name == "generate_run":
-        pid = a.get("project") or ""
-        if not pid:
-            return 400, {"error": "project required"}
-        body = {"project": pid}
-        if a.get("harnesses"):
-            body["harnesses"] = a["harnesses"]
-        return dispatch("POST", "/generate/run", body)
     if name == "register_radar":
         pid = a.get("project") or ""
         if not pid:
@@ -501,15 +255,6 @@ def _execute(name, args, dispatch):
             return 400, {"error": "project required"}
         return dispatch("GET",
                         "/projects/%s/console" % urllib.parse.quote(pid))
-    if name == "get_intel":
-        pid = a.get("project") or ""
-        if not pid:
-            return 400, {"error": "project required"}
-        st, payload = dispatch(
-            "GET", "/projects/%s/console" % urllib.parse.quote(pid))
-        # the intel section on its own: bounded scan without the whole
-        # console payload riding through the model
-        return (200, payload.get("intel")) if st == 200 else (st, payload)
     if name == "update_settings":
         patch = a.get("patch")
         if not isinstance(patch, dict) or not patch:

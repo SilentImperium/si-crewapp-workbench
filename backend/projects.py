@@ -32,15 +32,6 @@ HARNESS_MARKERS = {
 
 MARKER_FILE = ".si-workbench.json"
 
-# Provisioning is an OPTIONAL per-project configuration: null = unprovisioned
-# (the default). Approaches:
-#   config-emit — emit harness config files into the project (WS-C)
-#   aidlc        — deploy the AIDLC scaffold from a per-project source
-#   gas-city     — Gas City rig + workflow setup (only when NOT
-#                  radar-connected; the two orchestration models are
-#                  mutually exclusive)
-PROVISIONING_APPROACHES = ("config-emit", "aidlc", "gas-city")
-
 
 def _clean_harnesses(raw):
     """Normalize a harness list: unique, ordered, string ids only. Empty/
@@ -50,32 +41,6 @@ def _clean_harnesses(raw):
         if isinstance(h, str) and h.strip() and h.strip() not in out:
             out.append(h.strip())
     return out or ["universal"]
-
-
-def _clean_provisioning(raw):
-    """Normalize the optional provisioning block: null/absent = unprovisioned;
-    a dict must carry a known approach (extra per-approach keys ride along
-    untouched — they are approach-specific)."""
-    if raw in (None, "", {}):
-        return None
-    if not isinstance(raw, dict):
-        raise ValueError("provisioning must be an object or null")
-    approach = (raw.get("approach") or "").strip()
-    if approach == "gas-town":
-        # legacy alias: Gas City supersedes Gas Town (the store migration
-        # in api.init rewrites existing records; this keeps any new write
-        # honest without a second migration path)
-        approach = "gas-city"
-    if not approach:
-        raise ValueError("provisioning.approach required "
-                         "(%s), or set provisioning to null"
-                         % "|".join(PROVISIONING_APPROACHES))
-    if approach not in PROVISIONING_APPROACHES:
-        raise ValueError("unknown provisioning approach: %s (allowed: %s)"
-                         % (approach, ", ".join(PROVISIONING_APPROACHES)))
-    out = dict(raw)
-    out["approach"] = approach
-    return out
 
 
 def _now():
@@ -165,11 +130,10 @@ def create_project(store, spec):
             "radar": {"crew": spec.get("crew", ""),
                       "registered": bool(spec.get("radar", True))},
             "pinned": bool(spec.get("pinned", False)),
-            # the project is the first-class citizen: it picks its loadout,
-            # its target harnesses, and (optionally) how it gets provisioned
+            # the project is the first-class citizen: it picks its loadout
+            # and its target harnesses
             "loadout": {"ref": spec.get("loadout", "core")},
             "harnesses": _clean_harnesses(spec.get("harnesses")),
-            "provisioning": _clean_provisioning(spec.get("provisioning")),
             "steps": [{"id": sid, "name": nm, "enabled": True,
                        "status": "needs-run", "last_run": None, "note": None}
                       for sid, nm in CODE_REPO_STEPS],
@@ -190,7 +154,7 @@ def update_project(store, pid, patch):
     if not isinstance(patch, dict) or not patch:
         raise ValueError("patch must be a non-empty object")
     allowed = {"path", "owner", "repo", "baseline", "crew", "pinned",
-               "harnesses", "provisioning", "category"}
+               "harnesses", "category"}
     bad = sorted(k for k in patch if k not in allowed)
     if bad:
         raise ValueError("unknown field(s): %s (allowed: %s)"
@@ -216,9 +180,6 @@ def update_project(store, pid, patch):
             proj["pinned"] = bool(patch["pinned"])
         if "harnesses" in patch:
             proj["harnesses"] = _clean_harnesses(patch["harnesses"])
-        if "provisioning" in patch:
-            # the approach may change at any time; null un-provisions
-            proj["provisioning"] = _clean_provisioning(patch["provisioning"])
         proj["updated"] = _now()
         return proj
 

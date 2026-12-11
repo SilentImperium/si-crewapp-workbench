@@ -9,7 +9,7 @@ The single, project-oriented interface for Kiro Crew. Start in
 | Path | What |
 |---|---|
 | `app.json` | Kiro Crew app manifest (menu icon, UI entry, backend entry, proxy) |
-| `ui/index.mjs` | two-channel shell — **Stable** (Issue Radar Project Importer wizard + a collapsible project list with multi-select deregistration + per-project overview views) and **Experimental** (opt-in: Projects · Library · Settings + harness manager + foreman); zero deps |
+| `ui/index.mjs` | two-channel shell — **Stable** (Issue Radar Project Importer wizard + a collapsible project list with multi-select deregistration + per-project overview views) and **Experimental** (opt-in: the library + the foreman chat panel); Settings owns the harness manager + the Experimental toggle; zero deps |
 | `backend/main.py` | entry point: `--dev` (127.0.0.1 http) or `--gateway` (stdin/stdout, HMAC) |
 | `backend/api.py` | route table + handlers (pure functions over the store) |
 | `backend/projects.py` | project registry, import detection, setup pipeline, live Issue Radar verify |
@@ -19,12 +19,10 @@ The single, project-oriented interface for Kiro Crew. Start in
 | `backend/libraryrepo.py` | the library as a created project: git repo, commit + push versioning |
 | `backend/harnesses.py` | custom harness CRUD (workbench config, not library; built-in ids unshadowable) |
 | `backend/emitters.py` | harness registry (built-ins + custom), per-harness emitters, plan/preview/run |
-| `backend/provision.py` | optional per-project provisioning (run on demand, not a setup step): config-emit / aidlc / gas-city + live drift detection |
 | `backend/radar.py` | Issue Radar: one-click register / deregister (locked, additive, live-verified) + crew create / retire + read-only discovery |
-| `backend/intel.py` | project intel: bounded inventory + ecosystem detection (AIDLC / beads / Gas City) |
 | `backend/foreman.py` | chat-driven operator: tool-calling loop over the route table |
 | `backend/mcp.py` | Foreman MCP: hand-rolled JSON-RPC 2.0 over NDJSON stdio (WS3) |
-| `backend/workflow.py` | durable DAG engine: trigger/llm/http/code/logic/human-approve (WS4) |
+| `backend/workflow.py` | provider endpoint resolution + read-only model listing (the durable DAG engine was removed with the Experimental console) |
 
 ## Channels: Stable vs Experimental
 
@@ -54,8 +52,9 @@ red (the owner-asked remediation — pick owner, repo name and visibility,
 then create + commit + push), and an unconnected radar step keeps
 **Register in Radar** — the repo's row in Issue Radar's config plus one
 named crew, the importer's registration, disabled while GitHub says the
-repo isn't there and refused on a definitive GitHub 404 (no disable
-toggle here; the Experimental console keeps its own), and the repo & git
+repo isn't there and refused on a definitive GitHub 404 (the step's
+disable toggle is dormant — the route survives, no surface calls it),
+and the repo & git
 facts (folder, git status, baseline, origin + remotes, marker, harnesses)
 injected as indented rows under the step they inform, read live from the
 folder on disk. Select one or more and
@@ -73,12 +72,12 @@ Settings owner picker offers). An opt-in box then **creates the missing
 GitHub repo** (private, empty, idempotent) for the non-git folders under
 the picked owner; unchecked, the import just registers what is found.
 
-Every pre-existing feature (project registry + setup, library, foreman,
-workflow, harness manager) moves to the **Experimental** channel. It is
-gated behind **two** switches: the `settings.experimental` master toggle
-(Settings → Experimental) **and** selecting the Experimental tab. With the
-toggle off the app has no Experimental tab at all and opens straight on
-Stable.
+The reusable **library** (items + loadouts, versioned as a git repo, with
+per-harness config emitters) and the **Foreman** chat panel live on the
+**Experimental** channel. It is gated behind **two** switches: the
+`settings.experimental` master toggle (Settings → Experimental) **and**
+selecting the Experimental tab. With the toggle off the app has no
+Experimental tab at all and opens straight on Stable.
 
 **The workbench checks its own settings.** On boot — and again after a
 settings save, a GitHub authorize, or a deauthorise — it verifies the two
@@ -137,23 +136,17 @@ Stdlib-only Python — no dependencies, runs in the gateway's scrubbed env.
 **Projects are first-class citizens.** Global library items resolve
 through each project's own loadout; each project picks its target
 harnesses (built-ins + custom harnesses in a registry — the UI and agents
-never hardcode them) and optionally its provisioning: `config-emit`
-(emit the harness config into the project), `aidlc` (deploy a scaffold
-from a per-project git/path source), or `gas-city` (guidance only, and
-only while NOT Issue Radar-connected). Provisioning is an **optional
-per-project configuration you run on demand** — it is not a setup-pipeline
-step. `null` provisioning = unprovisioned; the approach can be changed at
-any time. Everything provisioning- or setup-related is **live-verified**
-(hash drift detection, live radar registry) — a stored "done" never goes
+never hardcode them). Everything setup-related is **live-verified** (live
+GitHub state, live Issue Radar registry) — a stored "done" never goes
 stale green.
 
 Issue execution is NOT here: issues live in Kiro Crew with Issue Radar
 watching the repos (the workbench reads Issue Radar's registry live to
 verify a project's connection; its writes — repo registration, repo
 removal on deregistration, and crew create/retire — are all locked and
-live-verified). The Stable importer, the Experimental channel (Projects/
-Library/Settings tabs, project Config sub-tab, Settings harness manager),
-the MCP server, and the Foreman all drive one route table.
+live-verified). The Stable importer, the Experimental library, the
+Settings harness manager, the MCP server, and the Foreman all drive one
+route table.
 
 Remaining: real-mode PKCE token exchange (needs a GitHub OAuth App client
 id in `settings.github.client_id`).

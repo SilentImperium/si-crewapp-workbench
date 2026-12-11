@@ -22,11 +22,9 @@ SERVER = {"name": "si-workbench", "version": "0.1.0"}
 # path_spec: str | callable(args) → path
 # body_spec: None | "raw" | callable(args) → body
 TOOLS = {
-    # projects
+    # projects (the Stable registry — read, patch, retire)
     "projects.list": ("GET", "/projects", None),
     "projects.get": ("GET", lambda a: "/projects/" + a["id"], None),
-    "projects.create": ("POST", "/projects", "raw"),
-    "projects.import": ("POST", "/projects/import", "raw"),
     "projects.update": ("POST",
                         lambda a: "/projects/%s/update" % a["id"],
                         lambda a: {k: v for k, v in a.items() if k != "id"}),
@@ -38,91 +36,49 @@ TOOLS = {
                             None),
     "projects.state": ("GET", lambda a: "/projects/" + a["id"] + "/state",
                        None),
-    # one-page console + Issue Radar (WS3 revamp parity)
     "projects.console": ("GET",
                          lambda a: "/projects/" + a["id"] + "/console", None),
+    # Issue Radar
     "radar.register": ("POST",
                        lambda a: "/projects/%s/radar/register" % a["id"],
                        None),
-    "projects.verify": ("GET", lambda a: "/projects/" + a["id"] + "/state",
-                        None),
-    # setup
+    # setup pipeline
     "setup.status": ("GET", lambda a: "/projects/" + a["id"] + "/setup", None),
     "setup.run": ("POST",
                   lambda a: "/projects/%s/setup/run" % a["id"],
                   lambda a: {"step": a.get("step")}),
-    "setup.step.enable": ("POST",
-                          lambda a: "/projects/%s/setup/enable" % a["id"],
-                          "raw"),
-    # harness registry (built-ins + custom harnesses)
+    # harness registry (built-ins are read-only; custom CRUD)
     "harness.list": ("GET", "/harnesses", None),
-    "harness.get": ("GET", lambda a: "/harnesses/" + a["id"], None),
     "harness.add": ("POST", "/harnesses", "raw"),
-    "harness.update": ("POST", lambda a: "/harnesses/" + a["id"],
-                       lambda a: {k: v for k, v in a.items() if k != "id"}),
     "harness.delete": ("DELETE", lambda a: "/harnesses/" + a["id"], None),
-    # provisioning (optional per-project configuration)
-    "provision.status": ("GET",
-                         lambda a: "/projects/" + a["id"] + "/provision",
-                         None),
-    "provision.run": ("POST",
-                      lambda a: "/projects/" + a["id"] + "/provision/run",
-                      None),
-    # library
+    # library items (the library tab lists them read-only; agents add/edit)
     "library.items.list": ("GET", "/library/items", None),
     "library.items.add": ("POST", "/library/items", "raw"),
     "library.items.edit": ("POST",
                            lambda a: "/library/items/%s/edit" % a["id"],
                            lambda a: {k: v for k, v in a.items()
                                       if k != "id"}),
-    "library.items.delete": ("DELETE",
-                             lambda a: "/library/items/" + a["id"], None),
-    "library.loadouts.list": ("GET", "/loadouts", None),
-    "library.loadouts.get": ("GET", lambda a: "/loadouts/" + a["id"], None),
-    "library.loadouts.create": ("POST", "/loadouts", "raw"),
-    "library.loadouts.update": ("POST", lambda a: "/loadouts/" + a["id"],
-                                "raw"),
-    "library.loadouts.assign": ("POST",
-                                lambda a: "/loadouts/%s/assign" % a["id"],
-                                "raw"),
-    "library.repo.status": ("GET", "/library/repo", None),
-    "library.repo.create": ("POST", "/library/repo", "raw"),
-    "library.repo.sync": ("POST", "/library/repo/sync", "raw"),
-    "library.generate.preview": ("POST", "/generate/preview", "raw"),
-    "library.generate.run": ("POST", "/generate/run", "raw"),
 }
 
 SCHEMA_HINTS = {
-    "projects.create": {"name": "str", "path": "str", "owner": "str",
-                        "repo": "str", "crew": "str", "radar": "bool"},
     "projects.update": {"path": "str", "owner": "str", "repo": "str",
                         "baseline": "str", "crew": "str",
-                        "harnesses": ["str"],
-                        "provisioning": "object or null (null = un-provision)"},
+                        "harnesses": ["str"]},
     "projects.remove": {"delete_files": "bool"},
     "library.items.add": {"type": "rules|skills|agents|mcp|prompts|hooks",
                           "name": "str", "content": {"inline": "str"}},
-    "library.repo.create": {"owner": "str", "repo": "str"},
     "harness.add": {"name": "str", "id": "str (optional — derived from name)",
                     "rules_file": "str", "skills_dir": "str",
                     "mcp_file": "str"},
-    "harness.update": {"name": "str", "rules_file": "str",
-                       "skills_dir": "str", "mcp_file": "str"},
 }
 
 # Human/agent-readable descriptions (the generic fallback names the tool).
 TOOL_DESC = {
     "projects.list": "All projects (ids, names, paths).",
-    "projects.get": "One project's full record (loadout, harnesses, "
-                    "provisioning, steps).",
-    "projects.create": "Create a project. Optional: loadout ref, harnesses "
-                       "(target harness ids), provisioning "
-                       "{approach: config-emit|aidlc|gas-city, source?}.",
-    "projects.import": "Import a local folder as a project (git/radar "
-                       "detection).",
+    "projects.get": "One project's full record (loadout, harnesses, steps).",
     "projects.update": "Patch a project in place: path/owner/repo/baseline/"
-                       "crew, harnesses (target harness ids), or provisioning "
-                       "(null removes it — un-provisioned).",
+                       "crew, or harnesses (target harness ids; an empty "
+                       "list falls back to universal).",
     "projects.remove": "Remove a project; delete_files=true also wipes the "
                        "local folder (irreversible — explicit instruction "
                        "only).",
@@ -135,52 +91,25 @@ TOOL_DESC = {
                       "live-verified steps.",
     "projects.console": "The one-page project console in a single fetch: "
                         "project record, live-verified pipeline, git + "
-                        "harness facts, bounded intel scan, Issue Radar "
-                        "registry/crews, provisioning detail.",
+                        "harness facts, Issue Radar registry/crews.",
     "radar.register": "One-click Issue Radar registration for the project's "
                       "owner/repo (must be set on the record): locked, "
                       "additive, live-verified write into Issue Radar's own "
                       "config.json under its own lock. "
                       "Never touches other rows.",
-    "projects.verify": "Same as projects.state — everything is live-verified.",
     "setup.status": "Setup steps with live status.",
     "setup.run": "Run one setup step (git-baseline | radar-onboard).",
-    "setup.step.enable": "Enable/disable one setup step.",
     "harness.list": "The harness registry: built-ins + custom harnesses "
                     "(id, name, kind, capabilities, config).",
-    "harness.get": "One custom harness record.",
     "harness.add": "Add a custom harness (universal plan shape at your own "
                    "file names — form entry, zero code). Built-in ids may "
                    "never be shadowed.",
-    "harness.update": "Edit a custom harness (name, rules_file, skills_dir, "
-                      "mcp_file). Built-ins are not editable.",
     "harness.delete": "Delete a custom harness. Built-ins are not "
                       "deletable.",
-    "provision.status": "Provisioning detail: configured approach + live "
-                       "status (unprovisioned | needs-run | done | failed), "
-                       "note, and meta summary when one exists.",
-    "provision.run": "Run the project's configured provisioning approach "
-                     "(config-emit | aidlc | gas-city). Returns {status, "
-                     "note}; gas-city is gated on the live radar check.",
     "library.items.list": "Library items (the six canonical types).",
     "library.items.add": "Add a library item (global — items are never "
                          "per-project).",
     "library.items.edit": "Edit a library item.",
-    "library.items.delete": "Delete a library item.",
-    "library.loadouts.list": "Loadouts with resolved item ids.",
-    "library.loadouts.get": "One loadout with resolved item ids.",
-    "library.loadouts.create": "Create a loadout (includes/excludes).",
-    "library.loadouts.update": "Update a loadout.",
-    "library.loadouts.assign": "Assign a loadout to a project "
-                               "(body: {project}).",
-    "library.repo.status": "Library git repo status.",
-    "library.repo.create": "Create the library git repo (GitHub + local).",
-    "library.repo.sync": "Manual library re-sync (commit + push).",
-    "library.generate.preview": "File plan for a project's loadout → target "
-                                "harnesses (defaults to the project's own "
-                                "harnesses; body: {project, harnesses?}).",
-    "library.generate.run": "Write the plan into the project and git-commit "
-                            "it (body: {project, harnesses?}).",
 }
 
 

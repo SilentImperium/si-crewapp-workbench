@@ -19,8 +19,6 @@ import library
 import libraryrepo
 import emitters
 import harnesses
-import provision
-import intel
 import radar
 import workflow
 import foreman
@@ -70,12 +68,13 @@ def init(data_dir):
             gh.pop(key, None)
         for proj in (doc.get("projects") or {}).values():
             proj.pop("ledger", None)
-            # provisioning-step-removal migration: the setup pipeline no
-            # longer carries a provisioning step — provisioning is an
-            # OPTIONAL per-project CONFIG (proj["provisioning"]) run from
-            # its own card + the /provision/run route. Strip any stored
-            # provisioning step from old stores (the config block below
-            # is untouched). ledger-init was removed earlier; drop both.
+            # provisioning-removal migration: provisioning is gone for good
+            # (its card, routes, module and the record's config block were
+            # removed with the Experimental console) — strip any stored
+            # provisioning step from old stores so the setup pipeline never
+            # renders it. ledger-init was removed earlier; drop both. (A
+            # vestigial "provisioning" key on an old record is dormant and
+            # nothing reads it — left alone.)
             steps = [s for s in proj.get("steps", [])
                      if s.get("id") not in ("ledger-init", "provisioning")]
             for s in steps:
@@ -83,22 +82,13 @@ def init(data_dir):
                     s["name"] = next(nm for sid, nm in projects.CODE_REPO_STEPS
                                      if sid == "radar-onboard")
             proj["steps"] = steps
-            # gas-city migration: Gas Town is redundant — Gas City (gc/bd,
-            # beads) supersedes it. Rename the approach on existing records
-            # (projects._clean_provisioning also accepts the legacy alias,
-            # so a project re-saved before this migration still normalizes).
-            prov = proj.get("provisioning")
-            if isinstance(prov, dict) and prov.get("approach") == "gas-town":
-                prov["approach"] = "gas-city"
             # project-contract migration: the dead loadout profile is gone
-            # and every project now carries its harness selection + the
-            # optional provisioning block
+            # and every project now carries its harness selection
             lo = proj.get("loadout")
             if isinstance(lo, dict):
                 lo.pop("profile", None)
             proj["harnesses"] = projects._clean_harnesses(
                 proj.get("harnesses"))
-            proj.setdefault("provisioning", None)
     _STORE.save(mut)
 
 
@@ -385,48 +375,6 @@ def _route(method, path, body=None):
             return 200, _STORE.save(mut)
         except ValueError as e:
             return 404, {"error": str(e)}
-    if p.startswith("/projects/") and p.endswith("/provision") and m == "GET":
-        # the provisioning detail view: configured approach + live status
-        pid = p[len("/projects/"):-len("/provision")]
-        proj = _STORE.load()["projects"].get(pid)
-        if not proj:
-            return 404, {"error": "no such project: %s" % pid}
-        repo = proj.get("repo") or {}
-        connected = (projects._radar_check(repo.get("owner"),
-                                           repo.get("repo"))[0] == "done")
-        return 200, provision.status_detail(_STORE.load(), proj, _DATA_DIR,
-                                            connected)
-    if p.startswith("/projects/") and p.endswith("/provision/run") and m == "POST":
-        # provisioning is NOT a setup step anymore — it is an optional
-        # per-project config, and this dedicated route runs it. Same
-        # contract the old pipeline step had: null config = honest
-        # unprovisioned note; gas-city gated on the LIVE radar check;
-        # otherwise provision.run inside the store mutate (doc-based).
-        pid = p[len("/projects/"):-len("/provision/run")]
-
-        def mut(doc):
-            proj = doc["projects"].get(pid)
-            if not proj:
-                raise ValueError("no such project: %s" % pid)
-            prov = proj.get("provisioning")
-            if not prov:
-                return {"status": "needs-run",
-                        "note": provision.unconfigured_note()}
-            if prov.get("approach") == "gas-city":
-                repo = proj.get("repo") or {}
-                connected = (projects._radar_check(repo.get("owner"),
-                                                   repo.get("repo"))[0]
-                             == "done")
-                st, note = provision.check_gas_city(connected)
-            else:
-                st, note = provision.run(doc, proj, _DATA_DIR)
-            proj["updated"] = time.strftime(
-                "%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            return {"status": st, "note": note}
-        try:
-            return 200, _STORE.save(mut)
-        except ValueError as e:
-            return 404, {"error": str(e)}
     if p.startswith("/projects/") and p.endswith("/radar/register") and m == "POST":
         # the one-click "hey it's in issue radar now AND a crew will work
         # it": a locked, additive read-modify-write of Issue Radar's
@@ -489,10 +437,10 @@ def _route(method, path, body=None):
         out["crew_error"] = crew_error
         return 200, out
     if p.startswith("/projects/") and p.endswith("/console") and m == "GET":
-        # the one-page project console: everything the console shows, in
-        # one fetch — project record, live-verified pipeline state, git +
-        # harness facts, bounded intel scan, Issue Radar registry/crews,
-        # and the provisioning detail. Read-only end to end.
+        # the one-page project console: everything the Stable project view
+        # shows, in one fetch — project record, live-verified pipeline
+        # state, git + harness facts, and the Issue Radar
+        # registry/crews. Read-only end to end.
         pid = p[len("/projects/"):-len("/console")]
         doc = _STORE.load()
         proj = doc["projects"].get(pid)
@@ -507,25 +455,21 @@ def _route(method, path, body=None):
         rows = radar.connected_rows()
         entry = projects._radar_entry(rows, owner, name)
         status, note = projects._radar_check(owner, name)
-        connected = status == "done"
         return 200, {
             "project": proj,
             "state": st,
             "detect": projects.detect(path) if path else None,
-            "intel": intel.scan(path) if path else None,
             "radar": {
                 "config_path": radar.config_path(),
                 "config_exists": os.path.exists(radar.config_path()),
                 "registry_present": bool(rows),
-                "connected": connected,
+                "connected": status == "done",
                 "status": status,
                 "note": note,
                 "entry": entry,
                 "crews": radar.list_crews(owner, name),
                 "retired_crews": radar.retired_crew_count(owner, name),
             },
-            "provision": provision.status_detail(doc, proj, _DATA_DIR,
-                                                 connected),
         }
 
     # --- project view operations: guarded quick-open -------------------------
@@ -1115,46 +1059,5 @@ def _route(method, path, body=None):
                 _STORE, _DATA_DIR, b.get("project"), b.get("harnesses"))
         except (ValueError, KeyError) as e:
             return 400, {"error": str(e)}
-
-    # --- workflow engine (WS4) ---------------------------------------------------
-    if p == "/workflow/graph" and m == "GET":
-        proj = q.get("project", [""])[0]
-        g = workflow.get_graph(_STORE, proj)
-        return 200, g if g else {"project": proj, "nodes": [], "edges": []}
-    if p == "/workflow/graph" and m == "POST":
-        b = body or {}
-        try:
-            return 200, workflow.save_graph(_STORE, b.get("project"),
-                                            b.get("graph"))
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/workflow/start" and m == "POST":
-        try:
-            return 201, workflow.start_run(
-                _STORE, (body or {}).get("project"))
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/workflow/runs" and m == "GET":
-        proj = q.get("project", [""])[0] or None
-        return 200, workflow.runs(_STORE, proj)
-    if p == "/workflow/step" and m == "POST":
-        try:
-            return 200, workflow.step_run(
-                _STORE, None, (body or {}).get("run"))
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p == "/workflow/approve" and m == "POST":
-        b = body or {}
-        try:
-            return 200, workflow.approve_run(
-                _STORE, b.get("run"), b.get("by") or "anonymous")
-        except (ValueError, KeyError) as e:
-            return 400, {"error": str(e)}
-    if p.startswith("/workflow/runs/"):
-        rid = p[len("/workflow/runs/"):]
-        doc = _STORE.load()
-        if rid not in doc["workflow_runs"]:
-            return 404, {"error": "no such run: %s" % rid}
-        return 200, doc["workflow_runs"][rid]
 
     return 404, {"error": "no route %s %s" % (m, p)}
