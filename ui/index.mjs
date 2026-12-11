@@ -3224,6 +3224,9 @@ function settingsTab() {
 
   const in0 = {}; // dotted key -> element
   let rawDirty = false; // true once the raw JSON box is edited
+  // The github section as last loaded/saved — the Authorize button's
+  // implicit save compares the form's Client ID against this
+  let savedGithub = {};
   const reg = (k, el) => {
     in0[k] = el;
     // editing any form field re-asserts the form as the source of truth,
@@ -3343,6 +3346,28 @@ function settingsTab() {
     devGen += 1;
     if (devTimer) { clearTimeout(devTimer); devTimer = null; }
   };
+  // The device flow reads the Client ID from SAVED settings — typing one
+  // and clicking Authorize without Save first would 400 ("no github
+  // client_id"). Persist the GitHub card first when the form holds an id
+  // the store doesn't know yet, so Authorize just works. The settings
+  // POST merges per top-level key, so only settings.github is touched
+  // (workflow / experimental / oauth.port stay put). Skipped when the
+  // raw JSON box is the source of truth (rawDirty) — saved settings win.
+  const persistGithubIfNeeded = async () => {
+    if (rawDirty) return;
+    const cid = (in0["github.client_id"].value || "").trim();
+    if (!cid || cid === String(savedGithub.client_id || "").trim()) return;
+    const section = {
+      client_id: cid,
+      scope: in0["github.scope"].value || "repo",
+      token_file: ghTokFile,
+      default_owner: (in0["github.default_owner"].value || "").trim(),
+    };
+    await api("/settings", { method: "POST", body: { github: section } });
+    savedGithub = section; // the merge wrote exactly these keys
+    banner("Client ID saved — proceeding to Authorize", "ok");
+    checkSetup(); // the setup banner's GitHub item follows the saved id
+  };
   const authBtn = h("button", {
     type: "button", class: "ghost",
     title: "device flow — enter a code on github.com; no client secret needed",
@@ -3352,6 +3377,8 @@ function settingsTab() {
     const gen = devGen;
     authBtn.disabled = true;
     try {
+      await persistGithubIfNeeded();
+      if (gen !== devGen) return;  // a newer attempt owns the UI now
       const r = await api("/oauth/device", { method: "POST" });
       if (gen !== devGen) return;  // a newer attempt owns the UI now
       const uri = r.verification_uri || "https://github.com/login/device";
@@ -3632,6 +3659,7 @@ function settingsTab() {
     // seed it — rebuild it around the saved value
     const savedOwner = ((s.github || {}).default_owner) || "";
     ghTokFile = (((s.github || {}).token_file) || "").trim() || "github-token";
+    savedGithub = s.github || {};
     ownerSel.replaceChildren(
       h("option", { value: savedOwner }, savedOwner || "— none set —"));
     raw.value = JSON.stringify(s, null, 2);
@@ -3676,6 +3704,9 @@ function settingsTab() {
       render();
       banner("saved", "ok");
       rawDirty = false;
+      // the Authorize implicit-save compares against the last-saved
+      // github section — keep it in step with what was just written
+      savedGithub = doc.github || {};
       // re-evaluate the setup banner against what was just saved (DOM
       // surgery only — the toast and the form survive)
       checkSetup();

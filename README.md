@@ -81,6 +81,16 @@ never a re-render, so unsaved Settings edits survive, and it disappears
 the moment the checks are green. An unreachable backend is not treated as
 an unconfigured app: no banner.
 
+**Authorize saves the GitHub card first.** The device flow reads the
+Client ID from the *saved* settings, so typing one and clicking
+**Authorize GitHub** without pressing Save used to fail with a 400 "no
+github client_id". Authorize now persists the `settings.github` section
+first whenever the form holds a Client ID the store doesn't know yet (the
+settings POST merges per top-level key — workflow / experimental /
+oauth.port stay untouched), toasts *"Client ID saved"*, and then starts
+the device flow. The implicit save is skipped while the raw JSON box is
+the source of truth — there, saved settings win.
+
 **Cards fold away** — on the Stable channel the importer card, the
 import-results card, and the project list, and in the project console the
 Issue Radar box: native `<details>` whose summary keeps the title and its
