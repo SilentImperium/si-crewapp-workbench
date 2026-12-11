@@ -988,12 +988,24 @@ function stableProjectsList(ps, sel) {
     const cb = h("input", {
       type: "checkbox", "aria-label": "deregister " + p.name,
       checked: sel[p.id] ? "" : null,
+      // the row itself opens the project's overview — a tick must not
+      // bubble up and open it too (the pinButton stopPropagation pattern)
+      onclick: (e) => e.stopPropagation(),
       onchange: () => { sel[p.id] = cb.checked; refresh(); },
     });
     const enabled = p.steps.filter((s) => s.enabled !== false);
     const done = enabled.filter((s) => s.status === "done").length;
     const repo = [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—";
-    return h("tr", {},
+    return h("tr", {
+      class: "click",
+      tabindex: "0",
+      title: "open " + p.name + "'s overview",
+      onclick: () => openProject(p.id),
+      onkeydown: (e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); }
+      },
+    },
       h("td", {}, cb),
       h("td", {}, p.name),
       h("td", { class: "muted" }, p.id),
@@ -1730,14 +1742,7 @@ function projectView() {
               h("span", { class: "chip " + v, title: k + " status" }, k)),
             h("span", { class: "pid" }, pid))),
         h("div", { class: "cgrid" },
-          h("div", { class: "card", style: "grid-column: 1 / -1" },
-            h("h3", {}, "Setup pipeline"),
-            h("p", { class: "muted" },
-              "Run steps individually or in order; steps can be toggled "
-              + "off to skip them (idempotent — safe to re-run). "
-              + "git-baseline's status is verified live against GitHub, "
-              + "not remembered."),
-            pipelineView(named, pid)),
+          healthDashboard(named, pid),
           radarCard(pid, c),
           repoCard(c),
           intelCard(c),
@@ -1971,6 +1976,48 @@ function intelCard(c) {
       : (gc.rig_note
           ? h("p", { class: "muted", style: "margin: 4px 0 0" }, gc.rig_note)
           : null));
+}
+
+/**
+ * Project Setup Health Check Dashboard — the FIRST card of the console.
+ * A fold card (the house <details> pattern): the summary keeps the title
+ * and live status chips visible when folded away. The fold default is
+ * computed from the live step states, never stored: ALL checks green (every
+ * enabled step done) -> collapsed by default, so a healthy project's
+ * overview stays tight; anything less -> open, so whatever needs attention
+ * greets you. Toggling is pure DOM (native <details>), like the other fold
+ * cards; the next console re-render (after a run check etc.) recomputes the
+ * default from the fresh states.
+ */
+function healthDashboard(steps, pid) {
+  const all = steps || [];
+  const enabled = all.filter((s) => s.enabled !== false);
+  const done = enabled.filter((s) => s.status === "done").length;
+  const skipped = all.length - enabled.length;
+  const allGreen = enabled.length > 0 && done === enabled.length;
+  return h("details", {
+    class: "card foldcard",
+    style: "grid-column: 1 / -1",
+    open: allGreen ? null : "",
+  },
+    h("summary", {},
+      h("span", { class: "tri" }),
+      "Project Setup Health Check Dashboard",
+      allGreen
+        ? h("span", { class: "chip green" }, "all green")
+        : h("span", { class: "chip amber" },
+            done + "/" + enabled.length + " done"),
+      skipped
+        ? h("span", { class: "chip dim",
+            title: "step(s) toggled off — skipped, don't block setup" },
+            skipped + " skipped")
+        : null),
+    h("p", { class: "muted" },
+      "Run checks individually or in order; steps can be toggled "
+      + "off to skip them (idempotent — safe to re-run). "
+      + "git-baseline's status is verified live against GitHub, "
+      + "not remembered."),
+    pipelineView(all, pid));
 }
 
 /**
