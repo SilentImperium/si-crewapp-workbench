@@ -26,6 +26,7 @@ import workflow
 import foreman
 import fsbrowse
 import launcher
+import githubpulse
 from store import Store
 
 _STORE = None
@@ -527,6 +528,33 @@ def _route(method, path, body=None):
     # (built-ins with a known CLI + custom harnesses with a command).
     if p == "/launch/targets" and m == "GET":
         return 200, {"harnesses": launcher.launch_targets(_STORE.load())}
+
+    # --- GitHub pulse: the project's status on GitHub (read-only) ------------
+    # GET /projects/<pid>/github[?refresh=1] — counts, repo facts, the
+    # 30-day inflow pulse, milestones as roadmap, newest issues/PRs.
+    # githubpulse.fetch caches per repo for five minutes; refresh=1
+    # forces. The record gate and the token live here; the module only
+    # ever GETs, and the token never rides in the payload.
+    if p.startswith("/projects/") and p.endswith("/github") and m == "GET":
+        pid = p[len("/projects/"):-len("/github")]
+        doc = _STORE.load()
+        proj = doc["projects"].get(pid)
+        if not proj:
+            return 404, {"error": "no such project: %s" % pid}
+        repo = proj.get("repo") or {}
+        owner = (repo.get("owner") or "").strip()
+        name = (repo.get("repo") or "").strip()
+        if not owner or not name:
+            return 400, {"error": "no owner/repo on the record — add one "
+                                  "in Update record first"}
+        try:
+            return 200, githubpulse.fetch(
+                doc, owner, name,
+                refresh=(q.get("refresh") or [""])[0] == "1")
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        except RuntimeError as e:
+            return 502, {"error": str(e)}
 
     # --- bounded file browsing (read-only) ------------------------------------
     # GET /projects/<pid>/tree?sub=<rel>  — one directory listing

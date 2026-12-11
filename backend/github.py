@@ -180,6 +180,14 @@ def _gh_get(url, token, timeout=30):
         raise RuntimeError("github api failed: %s" % e)
 
 
+def gh_get(url, token, timeout=30):
+    """Public face of _gh_get for sibling modules (githubpulse and
+    friends): GET a GitHub API URL with a token; parsed JSON or a
+    RuntimeError. The token is the caller's to hold — nothing here
+    stores or logs it."""
+    return _gh_get(url, token, timeout=timeout)
+
+
 def list_repos(store, q=None):
     """The repos the authenticated token can see — own, organisation and
     collaborator repos (GET /user/repos, pushed-first, up to 3 pages).

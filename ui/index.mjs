@@ -1260,6 +1260,7 @@ function stableProjectView(pid) {
           // full-width so its buttons read as one horizontal row
           quickOpenCard(pid, proj),
           identityCard(proj, c),
+          githubMetricsCard(pid, proj),
           radarCard(pid, c)));
           // parked from the Stable view for now (0.7.4): the loadout
           // & harnesses generator and the provisioning card still
@@ -1361,6 +1362,150 @@ function quickOpenCard(pid, proj) {
       "guarded actions on this project's own folder — the backend only "
       + "ever launches fixed command shapes against the registered "
       + "path"));
+}
+
+/** GitHub Metrics: the project's status on GitHub at a glance — open
+ *  issue / PR counts, stars & forks, a 30-day inflow pulse, the open
+ *  milestones as a roadmap (progress, due dates, overdue flags), and
+ *  the newest open issues & PRs with their age and draft state. One
+ *  read-only backend pull, cached five minutes; Refresh forces a new
+ *  one. Rows link straight to github.com — the same source Issue
+ *  Radar watches. */
+function githubMetricsCard(pid, proj) {
+  const card = h("div", { class: "card", style: "grid-column: 1 / -1" },
+    loading("github metrics"));
+  const repo = proj.repo || {};
+  if (!repo.owner || !repo.repo) {
+    return h("div", { class: "card", style: "grid-column: 1 / -1" },
+      h("h3", {}, "GitHub Metrics"),
+      emptyBox("no owner/repo on the record — add one in Update record"));
+  }
+  const refreshBtn = h("button", { class: "ghost" }, "↻ refresh");
+  refreshBtn.title = "force a fresh pull from GitHub — the card "
+    + "otherwise rides the backend's five-minute cache";
+  const load = async (force) => {
+    refreshBtn.disabled = true;
+    card.replaceChildren(loading(force ? "github metrics (refreshing)"
+      : "github metrics"));
+    try {
+      const m = await api("/projects/" + pid + "/github"
+        + (force ? "?refresh=1" : ""));
+      card.replaceChildren(metricsBody(m, refreshBtn));
+    } catch (e) {
+      card.replaceChildren(h("h3", {}, "GitHub Metrics"), errBox(e.message),
+        h("div", { class: "btnrow" }, refreshBtn));
+    }
+    refreshBtn.disabled = false;
+  };
+  refreshBtn.onclick = () => load(true);
+  load(false);
+  return card;
+}
+
+/** The pulse rendered: stat chips up top, the roadmap under it, then
+ *  the two newest-activity tables. Pure over the payload — the card
+ *  owns no fetching logic beyond load(). */
+function metricsBody(m, refreshBtn) {
+  const repo = m.repo || {};
+  const counts = m.counts || {};
+  const num = (v) => v == null ? "?" : String(v);
+  const kv = (k, v) => h("div", { class: "kv" },
+    h("span", { class: "k" }, k), h("span", { class: "v" }, v));
+  const link = (url, label) => url
+    ? h("a", { href: url, target: "_blank", rel: "noopener" }, label)
+    : h("span", {}, label);
+  const ageChip = (d) => d == null ? null
+    : h("span", { class: "chip " + (d >= 30 ? "amber" : "dim") }, d + "d");
+  // the inflow pulse compares against the backend's own clock stamp
+  const fetchedMs = Date.parse(m.fetched_at || "") || Date.now();
+  const pushMs = Date.parse(repo.pushed_at || "") || 0;
+  const pushAgo = pushMs ? Math.max(0,
+    Math.floor((fetchedMs - pushMs) / 86400000)) : null;
+  const meter = (pct) => {
+    const w = Math.max(0, Math.min(100, pct == null ? 0 : pct));
+    return h("span", { style: "display:inline-block;vertical-align:middle;"
+      + "width:90px;height:8px;background:var(--line2);border-radius:4px;"
+      + "margin-right:6px" },
+      h("span", { style: "display:block;height:8px;border-radius:4px;"
+        + "width:" + w + "%;background:"
+        + (w >= 100 ? "var(--ok)" : "var(--brass)") }));
+  };
+  const dueBit = (x) => x.overdue
+    ? h("span", { class: "chip red" }, Math.abs(x.days_left) + "d overdue")
+    : x.days_left != null && x.days_left <= 7
+      ? h("span", { class: "chip amber" }, "due in " + x.days_left + "d")
+      : h("span", { class: "muted" },
+          " — due " + String(x.due_on || "").slice(0, 10));
+
+  const ms = m.milestones || [];
+  const stale = m.stale_issues || {};
+  return h("div", {},
+    h("div", { class: "btnrow", style: "margin-top:0" },
+      h("h3", { style: "margin:0" }, "GitHub Metrics"),
+      h("span", { class: "chip "
+        + (counts.issues_open ? "amber" : "green") },
+        num(counts.issues_open) + " issues open"),
+      h("span", { class: "chip dim" }, num(counts.prs_open) + " PRs open"),
+      h("span", { class: "chip dim" }, "★ " + num(repo.stars)),
+      h("span", { class: "chip dim" }, "⑂ " + num(repo.forks)),
+      repo.archived ? h("span", { class: "chip red" }, "archived") : null,
+      refreshBtn),
+    kv("last push", pushMs
+      ? h("span", {}, link(m.url + "/commits/"
+          + String(repo.default_branch || ""), repo.pushed_at)
+          + " (" + pushAgo + "d ago)")
+      : h("span", { class: "muted" }, "?")),
+    kv("30-day inflow", "+" + num(counts.issues_30d) + " issues · +"
+      + num(counts.prs_30d) + " PRs opened"),
+    stale.count
+      ? kv("aging", h("span", {},
+          h("span", { class: "chip amber" }, stale.count + " aging"),
+          " of the " + stale.sample + " newest open issues are "
+          + stale.threshold_days + "+ days old"))
+      : null,
+    h("h4", { style: "margin:10px 0 4px" }, "Roadmap — open milestones"),
+    ms.length
+      ? h("div", {}, ms.map((x) => kv(x.title,
+          h("span", {},
+            meter(x.pct),
+            (x.pct == null ? "empty" : x.pct + "%") + " ("
+            + x.closed_issues + "/" + (x.open_issues + x.closed_issues) + ")",
+            x.due_on ? dueBit(x)
+              : h("span", { class: "muted" }, " — no due date"),
+            x.url ? h("span", { class: "muted" }, " · ") : null,
+            x.url ? link(x.url, "#" + x.number) : null))))
+      : h("p", { class: "muted" },
+          "no open milestones — GitHub milestones are the roadmap "
+          + "signal; none are open right now"),
+    h("h4", { style: "margin:10px 0 4px" }, "Open PRs"),
+    (m.recent_prs || []).length
+      ? h("div", { class: "tblwrap" }, h("table", {},
+          h("tr", {}, h("th", {}, "#"), h("th", {}, "title"),
+            h("th", {}, "author"), h("th", {}, "age"), h("th", {}, "")),
+          m.recent_prs.map((x) => h("tr", {},
+            h("td", {}, link(x.url, "#" + x.number)),
+            h("td", {}, x.title),
+            h("td", { class: "muted" }, x.author || "?"),
+            h("td", {}, ageChip(x.age_days)),
+            h("td", {}, x.draft
+              ? h("span", { class: "chip dim" }, "draft") : null)))))
+      : emptyBox("no open PRs"),
+    h("h4", { style: "margin:10px 0 4px" }, "Newest open issues"),
+    (m.recent_issues || []).length
+      ? h("div", { class: "tblwrap" }, h("table", {},
+          h("tr", {}, h("th", {}, "#"), h("th", {}, "title"),
+            h("th", {}, "labels"), h("th", {}, "age")),
+          m.recent_issues.map((x) => h("tr", {},
+            h("td", {}, link(x.url, "#" + x.number)),
+            h("td", {}, x.title),
+            h("td", {}, (x.labels || []).slice(0, 3).map((n) =>
+              h("span", { class: "chip dim" }, n))),
+            h("td", {}, ageChip(x.age_days))))))
+      : emptyBox("no open issues"),
+    h("span", { class: "hint" },
+      "read-only pull from GitHub (the source Issue Radar watches)"
+      + (m.cached ? " · cached " + Math.floor((m.cache_age_s || 0) / 60)
+          + "m ago" : " · fresh")));
 }
 
 // Owner candidates for the per-row dropdown: the settings default owner
