@@ -57,21 +57,29 @@ def identity(store):
     }
 
 
-def ensure_repo(doc, owner, name):
+VISIBILITIES = ("private", "public", "internal")
+
+
+def ensure_repo(doc, owner, name, visibility="private"):
     """Make the GitHub side real: create ``owner/name`` if it doesn't exist
     yet (POST /user/repos when the owner is the authenticated user, else
     POST /orgs/{owner}/repos — a personal repo of someone else can't be
     created by you anyway). Idempotent: a 422 "name already exists" counts
-    as success. The repo is created PRIVATE and EMPTY (auto_init off) so a
-    local push fast-forwards cleanly; flip the visibility on github.com if
-    you meant otherwise. Takes the store DOCUMENT, not the store: the store
-    lock is not reentrant, so a caller running inside a store.save() mutate
-    must never re-load. Returns (ok, human note)."""
+    as success. The repo is created EMPTY (auto_init off) so a local push
+    fast-forwards cleanly; ``visibility`` picks private (the safe default),
+    public, or internal (organisation repos only — GitHub rejects internal
+    elsewhere, and that error surfaces verbatim). An unknown visibility
+    value normalises to private. Takes the store DOCUMENT, not the store:
+    the store lock is not reentrant, so a caller running inside a
+    store.save() mutate must never re-load. Returns (ok, human note)."""
     token = _token(doc)
     if not token:
         return False, ("no github token — Settings → GitHub: run 'Authorize "
                        "GitHub' (or paste one under 'Install token'), then "
                        "re-run git-baseline")
+    vis = (visibility or "private").lower()
+    if vis not in VISIBILITIES:
+        vis = "private"
     hdr = {"Authorization": "token " + token,
            "Accept": "application/vnd.github+json",
            "User-Agent": "si-crewapp-workbench",
@@ -101,11 +109,11 @@ def ensure_repo(doc, owner, name):
     else:
         url = "https://api.github.com/orgs/%s/repos" % urllib.parse.quote(owner)
     st, body = _call(urllib.request.Request(
-        url, data=json.dumps({"name": name, "private": True,
+        url, data=json.dumps({"name": name, "visibility": vis,
                               "auto_init": False}).encode(),
         headers=hdr, method="POST"))
     if st == 201:
-        return True, "repo %s/%s created on GitHub (private)" % (owner, name)
+        return True, "repo %s/%s created on GitHub (%s)" % (owner, name, vis)
     if st == 422:
         errs = body.get("errors") if isinstance(body, dict) else None
         msg = ""

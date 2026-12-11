@@ -317,12 +317,14 @@ def _safe_git_init(path):
         return False, "git init failed: %s" % e
 
 
-def _bootstrap_git(proj, doc):
+def _bootstrap_git(proj, doc, visibility="private"):
     """git init + origin remote, then make the GitHub side real: commit
-    what's on disk, create the repo if missing, push. ``doc`` is the live
-    store document — passed through to github.ensure_repo (the store lock
-    is not reentrant, so nothing here may re-load the store). Never
-    destructive:
+    what's on disk, create the repo if missing, push. ``visibility`` picks
+    the repo's visibility at creation (private / public / internal — an
+    existing repo is reused as-is, its visibility untouched). ``doc`` is
+    the live store document — passed through to github.ensure_repo (the
+    store lock is not reentrant, so nothing here may re-load the store).
+    Never destructive:
     init preserves existing files, an origin remote that already points
     somewhere else is left untouched (refused, not overwritten), and a
     remote with commits we don't have is reported, never force-pushed.
@@ -388,7 +390,7 @@ def _bootstrap_git(proj, doc):
                     len(files), "" if len(files) == 1 else "s"))
             else:
                 notes.append("folder empty — nothing to commit yet")
-        ok, why = github.ensure_repo(doc, owner, repo)
+        ok, why = github.ensure_repo(doc, owner, repo, visibility=visibility)
         if not ok:
             return False, ("local git ok%s, but the GitHub repo isn't ready: "
                            "%s" % ((" (%s)" % "; ".join(notes)) if notes
@@ -997,8 +999,11 @@ def live_status(store, proj):
                       "crew": crew, "crew_ok": crew_ok}}
 
 
-def run_step(store, pid, step_id=None):
-    """Run one (or all) enabled setup steps; idempotent, updates status."""
+def run_step(store, pid, step_id=None, visibility="private"):
+    """Run one (or all) enabled setup steps; idempotent, updates status.
+    ``visibility`` is passed to the git-baseline bootstrap so the repo is
+    created with the chosen visibility (private / public / internal); an
+    already-existing repo is reused and its visibility left untouched."""
 
     def mut(doc):
         proj = doc["projects"].get(pid)
@@ -1027,7 +1032,7 @@ def run_step(store, pid, step_id=None):
                     # origin already wired to this project's repo — the
                     # GitHub side still has to be real: create the repo if
                     # missing, commit, push. Idempotent, safe to re-run.
-                    ok, why = _bootstrap_git(proj, doc)
+                    ok, why = _bootstrap_git(proj, doc, visibility=visibility)
                     s["status"] = "done" if ok else "failed"
                     s["note"] = why
                 elif det.get("github_remote"):
@@ -1046,7 +1051,7 @@ def run_step(store, pid, step_id=None):
                     # slug known + a path to work with: one-shot bootstrap.
                     # placed before the detect error so a folder that does
                     # not exist yet is created (and wired) instead of failing
-                    ok, why = _bootstrap_git(proj, doc)
+                    ok, why = _bootstrap_git(proj, doc, visibility=visibility)
                     s["status"] = "done" if ok else "failed"
                     s["note"] = why
                 elif not has_path:

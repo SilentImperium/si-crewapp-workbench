@@ -349,8 +349,17 @@ def _route(method, path, body=None):
     if p.startswith("/projects/") and p.endswith("/setup/run") and m == "POST":
         pid = p[len("/projects/"):-len("/setup/run")]
         step = (body or {}).get("step")
+        # the git-baseline remediation asks the repo's visibility (the UI
+        # panel offers it); anything off the menu is a 400, never a
+        # silently-forgotten choice
+        vis = (body or {}).get("visibility")
+        if vis is not None and vis not in github.VISIBILITIES:
+            return 400, {"error": "unknown visibility %r (allowed: %s)"
+                             % (vis, ", ".join(github.VISIBILITIES))}
         try:
-            return 200, projects.run_step(_STORE, pid, step)
+            return 200, projects.run_step(
+                _STORE, pid, step,
+                visibility=vis if vis is not None else "private")
         except ValueError as e:
             return 404, {"error": str(e)}
     if p.startswith("/projects/") and p.endswith("/setup/enable") and m == "POST":

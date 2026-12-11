@@ -2830,7 +2830,8 @@ function healthDashboard(steps, pid, c, ident) {
       ghFix
         ? "The GitHub side isn't verified yet — 'Fix GitHub Setup' does "
           + "the real work: it asks which owner and repo name the repo "
-          + "should go under (nothing is created until you confirm), "
+          + "should go under and which visibility it should get (private, "
+          + "public or internal — nothing is created until you confirm), "
           + "then creates it on GitHub if it's missing, commits what's "
           + "on disk and pushes (idempotent, safe to re-run). The "
           + "indented rows carry the repo & git facts exactly as the "
@@ -3015,9 +3016,10 @@ function pipelineView(steps, pid, opts) {
  * the wrong org is exactly the failure worth guarding. So the button
  * opens a panel that states the precise target, offers every discovered
  * identity (and the record's owner, preselected) as a pick, lets the repo
- * name be corrected, previews the live target, and only then writes the
- * chosen owner/repo to the record and runs the step. No identities in
- * hand (no token / API down) -> a plain text owner field.
+ * name AND the visibility (private / public / internal) be chosen,
+ * previews the live target, and only then writes the chosen owner/repo to
+ * the record and runs the step. No identities in hand (no token / API
+ * down) -> a plain text owner field.
  */
 function gitFixFlow(pid, proj, ident) {
   const repo = proj.repo || {};
@@ -3025,8 +3027,8 @@ function gitFixFlow(pid, proj, ident) {
   const wrap = h("div", { class: "pacts btnrow" });
   const openBtn = h("button", {
     title: "creates the repo on GitHub if it's missing, commits what's on "
-      + "disk and pushes — asks which owner and repo first; never "
-      + "clobbers an existing origin remote",
+      + "disk and pushes — asks which owner, repo name and visibility "
+      + "first; never clobbers an existing origin remote",
     onclick: () => wrap.replaceChildren(panel()),
   }, "Fix GitHub Setup");
   const panel = () => {
@@ -3050,20 +3052,30 @@ function gitFixFlow(pid, proj, ident) {
           value: recOwner });
     const repoIn = h("input", { type: "text", "aria-label": "GitHub repo name",
       value: repo.repo || proj.id || "" });
+    // visibility is chosen at creation and nowhere else: an existing repo
+    // is reused as-is. Private is the preselected safe default; internal
+    // only exists for org repos on GitHub Enterprise — GitHub rejects it
+    // elsewhere and the error surfaces verbatim.
+    const visSel = h("select", { "aria-label": "Repository visibility" },
+      h("option", { value: "private", selected: "" }, "private"),
+      h("option", { value: "public" }, "public"),
+      h("option", { value: "internal" }, "internal"));
     const target = h("span", { class: "hint" });
     const confirmBtn = h("button", { disabled: "" }, "create & push");
     const refresh = () => {
       const o = (ownerField.value || "").trim();
       const r = (repoIn.value || "").trim();
       target.replaceChildren(document.createTextNode(o && r
-        ? "target: " + o + "/" + r + " — nothing is created until you "
-          + "confirm; the record's owner/repo are corrected first"
+        ? "target: " + o + "/" + r + " (created " + visSel.value + ")"
+          + " — nothing is created until you confirm; the record's "
+          + "owner/repo are corrected first"
         : "owner and repo name are both required"));
       confirmBtn.disabled = !(o && r);
     };
     ownerField.addEventListener("change", refresh);
     ownerField.addEventListener("input", refresh);
     repoIn.addEventListener("input", refresh);
+    visSel.addEventListener("change", refresh);
     confirmBtn.onclick = async () => {
       confirmBtn.disabled = true;
       try {
@@ -3076,7 +3088,8 @@ function gitFixFlow(pid, proj, ident) {
             { method: "POST", body: { owner: o, repo: r } });
         }
         const out = await api(`/projects/${pid}/setup/run`,
-          { method: "POST", body: { step: "git-baseline" } });
+          { method: "POST",
+            body: { step: "git-baseline", visibility: visSel.value } });
         render();
         bannerStepResults(out);
       } catch (e) { banner(e.message); confirmBtn.disabled = false; }
@@ -3087,6 +3100,11 @@ function gitFixFlow(pid, proj, ident) {
         "confirm where the repo goes before anything is created:"),
       h("label", { class: "f" }, "GitHub owner ", ownerField),
       h("label", { class: "f" }, "repo name ", repoIn),
+      h("label", { class: "f" }, "visibility ", visSel),
+      h("span", { class: "hint" },
+        "private — only you and people you grant access (the safe "
+        + "default); public — visible to anyone; internal — organisation "
+        + "repos only, needs GitHub Enterprise"),
       target,
       h("div", { class: "btnrow" },
         confirmBtn,
