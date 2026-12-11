@@ -1256,8 +1256,10 @@ function stableProjectView(pid) {
             h("span", { class: "pid" }, pid))),
         h("div", { class: "cgrid" },
           healthDashboard(named, pid, c),
-          identityCard(proj, c),
+          // the daily-moves bar sits directly under the dashboard,
+          // full-width so its buttons read as one horizontal row
           quickOpenCard(pid, proj),
+          identityCard(proj, c),
           radarCard(pid, c),
           configGenerateCard(pid, proj),
           provisionCard(pid, proj, c),
@@ -1309,25 +1311,29 @@ function identityCard(proj, c) {
         : null));
 }
 
-/** Open & verify: the daily moves on a set-up project. GitHub (the repo
- *  URL), Explorer, terminal, and one button per launchable harness —
- *  all guarded backend actions against this project's own folder
- *  (POST /projects/<pid>/open; the backend refuses anything else).
- *  Re-verify re-renders: the console fetch live-verifies git + radar
- *  server-side, so the chips never go stale-green. */
+/** Open & verify: the daily moves on a set-up project, one horizontal
+ *  row tucked right under the health dashboard (full-width, same grid
+ *  span). GitHub (the repo URL), Explorer, and a terminal at the
+ *  project folder — all guarded backend actions against this
+ *  project's own folder (POST /projects/<pid>/open; the backend
+ *  refuses anything else). Two parked features, deliberately:
+ *  Re-verify (every fetch of this view live-verifies the chips
+ *  server-side, so a button added nothing) and harness launching (a
+ *  raw CLI spawn can't give a visible terminal on Windows — .cmd
+ *  shims don't exec and TUIs need a window; the backend launch
+ *  targets stay in place, dormant, until that is fixed properly). */
 function quickOpenCard(pid, proj) {
-  const card = h("div", { class: "card" }, loading("open targets"));
   const repo = proj.repo || {};
   const ghUrl = repo.owner && repo.repo
     ? "https://github.com/" + repo.owner + "/" + repo.repo : null;
-  const opener = (label, action, harness, title) => {
-    const b = h("button", { title: title || null }, label);
+  const opener = (label, action) => {
+    const b = h("button", {}, label);
     b.onclick = async () => {
       b.disabled = true;
       try {
         const out = await api("/projects/" + pid + "/open", {
           method: "POST",
-          body: harness ? { action, harness } : { action },
+          body: { action },
         });
         banner(out.launched + " → " + out.command.join(" "), "ok");
       } catch (e) { banner(e.message); }
@@ -1335,39 +1341,24 @@ function quickOpenCard(pid, proj) {
     };
     return b;
   };
-  api("/launch/targets").catch(() => null).then((targets) => {
-    const btns = [];
-    if (ghUrl) {
-      const gb = h("button", {}, "Open on GitHub");
-      gb.onclick = () => window.open(ghUrl, "_blank", "noopener");
-      btns.push(gb);
-    } else {
-      btns.push(h("span", { class: "muted" },
-        "no owner/repo on the record — GitHub link unavailable"));
-    }
-    btns.push(opener("Open in Explorer", "explorer"),
-      opener("Open in terminal", "terminal"));
-    const rb = h("button", { class: "ghost" }, "Re-verify");
-    rb.title = "re-fetch the console — the git + radar checks are "
-      + "live-verified server-side";
-    rb.onclick = () => render();
-    btns.push(rb);
-    const hRow = targets && targets.harnesses && targets.harnesses.length
-      ? h("div", { class: "btnrow" },
-          h("span", { class: "muted" }, "open with a harness:"),
-          targets.harnesses.map((t) =>
-            opener(t.name, "harness", t.id, t.command || null)))
-      : null;
-    card.replaceChildren(
-      h("h3", {}, "Open & verify"),
-      h("p", { class: "muted" },
-        "Guarded actions on this project's own folder: the backend only "
-        + "ever launches fixed command shapes against the registered "
-        + "path — nothing else."),
-      h("div", { class: "btnrow" }, btns),
-      hRow);
-  }).catch((e) => card.replaceChildren(errBox(e.message)));
-  return card;
+  const btns = [];
+  if (ghUrl) {
+    const gb = h("button", {}, "Open on GitHub");
+    gb.onclick = () => window.open(ghUrl, "_blank", "noopener");
+    btns.push(gb);
+  } else {
+    btns.push(h("span", { class: "muted" },
+      "no owner/repo on the record — GitHub link unavailable"));
+  }
+  btns.push(opener("Open in Explorer", "explorer"),
+    opener("Open in terminal", "terminal"));
+  return h("div", { class: "card", style: "grid-column: 1 / -1" },
+    h("h3", {}, "Open & verify"),
+    h("div", { class: "btnrow" }, btns),
+    h("span", { class: "hint" },
+      "guarded actions on this project's own folder — the backend only "
+      + "ever launches fixed command shapes against the registered "
+      + "path"));
 }
 
 /** Project files: the bounded, read-only browser. A fold card (house
@@ -2504,7 +2495,8 @@ function showInRadar(repo) {
 
 /** Issue Radar: registry facts, crews, the one-click register — and
  *  once connected, the jump into the app itself ("show it in Issue
- *  Radar", not another re-verify: the Open & verify card owns that).
+ *  Radar"; re-verify was dropped — every fetch of the view
+ *  live-verifies the connection server-side).
  *  The card folds away: the summary keeps the title + status chip
  *  visible when collapsed, the fold is a native <details> (no
  *  re-render, no refetch), and the fold state persists in localStorage
@@ -2582,8 +2574,7 @@ function radarCard(pid, c) {
     r.connected
       ? h("span", { class: "hint" },
           "registered — the button jumps to Issue Radar in the crew "
-          + "shell with this repo preselected; Re-verify (Open & verify "
-          + "card) re-checks the connection live")
+          + "shell with this repo preselected")
       : h("span", { class: "hint" },
           "one click: registers the repo in Issue Radar's config.json "
           + "(additive, locked under its own lock — never touches other rows) "
