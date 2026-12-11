@@ -2512,66 +2512,11 @@ function drawer(title, makeBody) {
   return det;
 }
 
-/** The crew shell route of the Issue Radar app (same app name the
- *  backend uses to find its registry under $KIROCREW_HOME/apps). */
-const RADAR_APP_ROUTE = "/apps/issue-radar";
-
-/** Jump to the Issue Radar app inside the crew shell, WITH this
- *  project's repo preselected. This UI runs inside the shell SPA,
- *  which routes /apps/:name — so a pushState plus a popstate ask the
- *  shell's router to move WITHOUT a reload. A hidden probe inside our
- *  own tree tells us whether the router actually moved (our tree is
- *  what unmounts when it does); if it hasn't after a beat, force the
- *  change with a full location load — the SPA boots into any route.
- *  Outside the shell (dev.html) there is no router to ask, so say so
- *  instead of navigating somewhere dead. */
-function showInRadar(repo) {
-  if (!window.location.pathname.startsWith("/apps/")) {
-    banner("Issue Radar opens inside Kiro Crew — press this button "
-      + "from the app running in the crew shell (this page is "
-      + "standalone)");
-    return;
-  }
-  // Point Issue Radar's remembered selection at THIS project before
-  // the route changes. Radar's page seeds itself on mount from
-  // localStorage["kc:issue-radar:active-repo"] and keeps it whenever
-  // the ref matches a connected repo (its own scope key is
-  // provider:host:owner/repo, verbatim casing — and the workbench's
-  // register wrote this record's owner/repo into Radar's config
-  // verbatim, so they match by construction). We share the shell's
-  // origin, so it is the same storage. Best-effort: blocked storage,
-  // or a future Radar that renames/reshapes the key, degrades to
-  // today's behaviour — Radar's loader validates the shape and falls
-  // back to its picker.
-  const owner = ((repo || {}).owner || "").trim();
-  const name = ((repo || {}).repo || "").trim();
-  if (owner && name) {
-    try {
-      localStorage.setItem("kc:issue-radar:active-repo",
-        JSON.stringify({ owner: owner, repo: name,
-                         provider: "github", host: "github.com" }));
-    } catch (e) { /* blocked — the jump still happens */ }
-  }
-  const probe = document.createElement("span");
-  probe.hidden = true;
-  (root || document.body).appendChild(probe);
-  try {
-    window.history.pushState(null, "", RADAR_APP_ROUTE);
-    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
-  } catch (e) { /* the probe check below is the safety net */ }
-  setTimeout(() => {
-    // router moved -> our tree, probe and all, is gone: nothing to do.
-    // still attached -> the router ignored the popstate; load it hard.
-    if (document.documentElement.contains(probe)) {
-      window.location.assign(RADAR_APP_ROUTE);
-    }
-  }, 800);
-}
-
-/** Issue Radar: registry facts, crews, the one-click register — and
- *  once connected, the jump into the app itself ("show it in Issue
- *  Radar"; re-verify was dropped — every fetch of the view
- *  live-verifies the connection server-side).
+/** Issue Radar: the crew list, nothing else. Registration moved to the
+ *  setup dashboard — the radar step's 'Register in Radar' button (one
+ *  click: the repo's row in Issue Radar's config + one named crew, the
+ *  importer's registration; the route refuses a repo GitHub says
+ *  doesn't exist).
  *  The card folds away: the summary keeps the title + status chip
  *  visible when collapsed, the fold is a native <details> (no
  *  re-render, no refetch), and the fold state persists in localStorage
@@ -2580,23 +2525,6 @@ function radarCard(pid, c) {
   const r = c.radar || {};
   const crews = r.crews || [];
   const repo = (c.project || {}).repo || {};
-  const regBtn = h("button", {},
-    r.connected ? "Show in Issue Radar" : "Register with Issue Radar");
-  regBtn.onclick = r.connected ? () => showInRadar(repo) : async () => {
-    regBtn.disabled = true;
-    try {
-      const out = await api(`/projects/${pid}/radar/register`,
-        { method: "POST" });
-      // render() first, then banner() — render replaces root's children;
-      // the re-fetch re-reads the registry, so the pill turns green only
-      // if the write actually stuck
-      render();
-      const parts = [out.note || ("registered " + out.owner + "/" + out.repo)];
-      if (out.crew && out.crew.note) parts.push(out.crew.note);
-      if (out.crew_error) parts.push(out.crew_error);
-      banner(parts.join(" · "), out.crew_error ? "warn" : "ok");
-    } catch (e) { banner(e.message); regBtn.disabled = false; }
-  };
   const det = h("details", {
     class: "card foldcard",
     open: state.radarOpen ? "" : null,
@@ -2610,25 +2538,6 @@ function radarCard(pid, c) {
         ? h("span", { class: "chip dim" },
             crews.length + " crew" + (crews.length === 1 ? "" : "s"))
         : null),
-    r.note ? h("p", { class: "muted", style: "margin:0 0 8px;font-size:12px" },
-      r.note) : null,
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "config"),
-      h("span", { class: "v" },
-        h("code", {}, r.config_path || "?"),
-        r.config_exists ? null
-          : h("span", { class: "muted" }, " — missing; register creates it"))),
-    h("div", { class: "kv" },
-      h("span", { class: "k" }, "crews"),
-      h("span", { class: "v" }, String(crews.length))),
-    (r.retired_crews
-      ? h("div", { class: "kv" },
-          h("span", { class: "k" }, "retired"),
-          h("span", { class: "v" },
-            h("span", { class: "muted" },
-              String(r.retired_crews) + " retired crew record(s) kept by "
-              + "Issue Radar — hidden here, as in Radar's own crew list")))
-      : null),
     crews.length
       ? h("div", { class: "tblwrap" },
           h("table", {},
@@ -2644,17 +2553,9 @@ function radarCard(pid, c) {
               h("td", {}, cr.enabled === false ? "no" : "yes"),
               h("td", {}, cr.max_open == null ? "—" : String(cr.max_open))))))
       : emptyBox("no crews on "
-          + ((repo.owner || "?") + "/" + (repo.repo || "?")) + " yet"),
-    h("div", { class: "btnrow" }, regBtn),
-    r.connected
-      ? h("span", { class: "hint" },
-          "registered — the button jumps to Issue Radar in the crew "
-          + "shell with this repo preselected")
-      : h("span", { class: "hint" },
-          "one click: registers the repo in Issue Radar's config.json "
-          + "(additive, locked under its own lock — never touches other rows) "
-          + "and stands up one crew for it, so Issue Radar picks up issues on "
-          + "the crew's idle clock"));
+          + ((repo.owner || "?") + "/" + (repo.repo || "?")) + " yet — "
+          + "the setup dashboard's 'Register in Radar' button stands one "
+          + "up"));
   det.ontoggle = () => {
     state.radarOpen = det.open;
     try {
@@ -2806,15 +2707,50 @@ function healthDashboard(steps, pid, c, ident) {
   const done = enabled.filter((s) => s.status === "done").length;
   const skipped = all.length - enabled.length;
   const allGreen = enabled.length > 0 && done === enabled.length;
-  // the git-baseline run is a REAL remediation — it creates the missing
-  // repo on GitHub, commits what's on disk and pushes. While the live
-  // check is red the button says "fix", not "validate": a remediation
-  // hidden behind a validate label is a remediation nobody finds. And
-  // the fix asks WHERE the repo goes first (owner pick-list) — the
-  // record's owner may be a silently-applied default, and a repo created
-  // in the wrong org is the failure worth guarding.
+  // A GREEN step gets NO button: if it's set up, it IS set up. The
+  // git-baseline step keeps its button only while the live check is
+  // red — and that button is the REAL remediation: it creates the
+  // missing repo on GitHub, commits what's on disk and pushes. And it
+  // asks WHERE the repo goes first (owner pick-list) — the record's
+  // owner may be a silently-applied default, and a repo created in the
+  // wrong org is the failure worth guarding. The radar step's button
+  // was never a validate either: it IS the registration — 'Register in
+  // Radar' (the repo's row in Issue Radar's config + one named crew,
+  // the same registration the importer performs). While the GitHub
+  // side is affirmatively red the register button is disabled: Issue
+  // Radar only watches real repos (the route refuses a definitive 404
+  // too — the button just doesn't offer a click that would fail).
   const ghStep = all.find((s) => s.id === "git-baseline");
   const ghFix = !ghStep || ghStep.status !== "done";
+  const ghRed = !!ghStep && ghStep.enabled !== false
+    && ghStep.status !== "done";
+  const radarStep = all.find((s) => s.id === "radar-onboard");
+  const radarHide = !radarStep || radarStep.status === "done"
+    || radarStep.enabled === false;
+  const regBtn = h("button", {
+    title: ghRed
+      ? "GitHub says the repo isn't there yet — run 'Fix GitHub Setup' "
+        + "first; Issue Radar only watches real repos"
+      : "one click: the repo's row in Issue Radar's config + one named "
+        + "crew — the importer's registration; refused when GitHub says "
+        + "the repo doesn't exist",
+  }, "Register in Radar");
+  if (ghRed) regBtn.disabled = true;
+  regBtn.onclick = async () => {
+    regBtn.disabled = true;
+    try {
+      const out = await api("/projects/" + pid + "/radar/register",
+        { method: "POST" });
+      // render() first, then banner() — render replaces root's children;
+      // the re-fetch re-reads the registry, so the chip turns green only
+      // if the write actually stuck
+      render();
+      const parts = [out.note || ("registered " + out.owner + "/" + out.repo)];
+      if (out.crew && out.crew.note) parts.push(out.crew.note);
+      if (out.crew_error) parts.push(out.crew_error);
+      banner(parts.join(" · "), out.crew_error ? "warn" : "ok");
+    } catch (e) { banner(e.message); regBtn.disabled = false; }
+  };
   return h("details", {
     class: "card foldcard",
     style: "grid-column: 1 / -1",
@@ -2839,32 +2775,33 @@ function healthDashboard(steps, pid, c, ident) {
           + "should go under and which visibility it should get (private, "
           + "public or internal — nothing is created until you confirm), "
           + "then creates it on GitHub if it's missing, commits what's "
-          + "on disk and pushes (idempotent, safe to re-run). The "
+          + "on disk and pushes (idempotent, safe to re-run). Until the "
+          + "repo is real, the radar step stays pending — 'Register in "
+          + "Radar' refuses a repo GitHub says doesn't exist. The "
           + "indented rows carry the repo & git facts exactly as the "
           + "folder on disk reports them."
-        : "Validate a step on demand — idempotent, safe to re-run. The "
-          + "indented rows carry the repo & git facts exactly as the "
-          + "folder on disk reports them; git-baseline's status is "
-          + "verified live against GitHub, not remembered."),
+        : radarHide
+          ? "A green step needs no button — if it's set up, it IS set "
+            + "up. The indented rows carry the repo & git facts exactly "
+            + "as the folder on disk reports them; git-baseline's status "
+            + "is verified live against GitHub, not remembered."
+          : "The GitHub side is verified — no button there; a green "
+            + "check needs no button. The radar step's one action is "
+            + "'Register in Radar': the repo's row in Issue Radar's "
+            + "config plus one named crew — the same registration the "
+            + "importer performs. The indented rows carry the repo & "
+            + "git facts exactly as the folder on disk reports them."),
     pipelineView(all, pid, {
-      labels: {
-        "git-baseline": ghFix
-          ? "Fix GitHub Setup" : "Validate GitHub Setup",
-        "radar-onboard": "Validate Radar Setup",
+      // a green step gets NO button at all; red GitHub keeps the
+      // owner-asked remediation flow; an unconnected radar step keeps
+      // the registration itself (hidden once connected or skipped)
+      hide: { "git-baseline": !ghFix, "radar-onboard": radarHide },
+      actions: {
+        ...(ghFix
+          ? { "git-baseline": () => gitFixFlow(pid, c.project || {}, ident) }
+          : {}),
+        "radar-onboard": () => h("div", { class: "pacts btnrow" }, regBtn),
       },
-      titles: {
-        "git-baseline": "idempotent: creates the repo on GitHub if it's "
-          + "missing, commits what's on disk and pushes — never clobbers "
-          + "an existing origin remote",
-        "radar-onboard": "live-verifies the Issue Radar registry; "
-          + "registering is the one-click button on the Issue Radar card",
-      },
-      // while the GitHub side is red the run button becomes the
-      // owner-asked remediation flow; green -> the plain validate
-      // button stands (its label/tooltip above)
-      actions: ghFix
-        ? { "git-baseline": () => gitFixFlow(pid, c.project || {}, ident) }
-        : null,
       hideDisable: true,
       facts: (s) => stepFacts(s, c),
     }));
@@ -3002,9 +2939,10 @@ function pipelineView(steps, pid, opts) {
               "skipped")),
         s.note ? h("div", { class: "pnote" }, s.note) : null,
         (opts && opts.facts) ? opts.facts(s) : null),
-      pid ? ((opts && opts.actions && opts.actions[s.id])
-        ? opts.actions[s.id](s)
-        : h("div", { class: "pacts btnrow" },
+      pid ? ((opts && opts.hide && opts.hide[s.id]) ? null
+        : (opts && opts.actions && opts.actions[s.id])
+          ? opts.actions[s.id](s)
+          : h("div", { class: "pacts btnrow" },
             h("button", { onclick: runStep(s),
               title: (opts && opts.titles && opts.titles[s.id]) || null },
               (opts && opts.labels && opts.labels[s.id]) || "run check"),

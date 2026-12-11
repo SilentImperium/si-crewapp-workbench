@@ -1,6 +1,8 @@
 """Smoke test: WS1 — the one-click Issue Radar registration (locked,
-additive read-modify-write), read-only crew discovery, project intel,
-the project console route, and the gas-town -> gas-city store migration.
+additive read-modify-write; refused when GitHub definitively says the
+repo doesn't exist — the importer's real-repo rule, one-click edition),
+read-only crew discovery, project intel, the project console route, and
+the gas-town -> gas-city store migration.
 
 Run from repo root:  python tests/smoke_radar_intel.py
 """
@@ -32,9 +34,11 @@ CFG = os.path.join(RADAR_DATA, "config.json")
 
 fails = []
 checks = 0
-# hermetic: no network for the git-baseline live verify
+# hermetic: no network for the git-baseline live verify OR the register
+# route's real-repo guard — a swappable reply, defaulting to "exists"
+repo_state_reply = ["exists", "patched (test)"]
 real_repo_state = github.github_repo_state
-github.github_repo_state = lambda doc, o, n: ("exists", "patched (test)")
+github.github_repo_state = lambda doc, o, n: tuple(repo_state_reply)
 
 
 def check(name, cond, detail=""):
@@ -171,6 +175,31 @@ try:
     except ValueError as e:
         check("register: missing owner/repo -> ValueError",
               "owner and repo are required" in str(e), str(e))
+
+    # --- 4b. the route's real-repo guard (the importer's honesty rule,
+    # one-click edition): Issue Radar only watches a REAL repo — a
+    # definitive GitHub 404 refuses; "unknown" (no token / API down) is
+    # not a refusal ----------------------------------------------------------------
+    write_cfg({"repos": []})
+    g_dir = mkdir("ghostproj")
+    st, gproj = api.dispatch("POST", "/projects", {
+        "name": "Ghost Proj", "path": g_dir,
+        "owner": "acme", "repo": "ghost"})
+    check("guard: project created", st == 201, str(gproj)[:200])
+    repo_state_reply[:] = ["missing", "github says 404"]
+    st, body = api.dispatch("POST", "/projects/ghost-proj/radar/register")
+    check("guard: definitive 404 -> 400 refusal, names the way out",
+          st == 400 and "does not exist on GitHub" in body.get("error", "")
+          and "Fix GitHub Setup" in body.get("error", ""), str(body)[:200])
+    cfg = json.loads(read_cfg_bytes().decode("utf-8"))
+    check("guard: refusal wrote nothing (no row, no crew)",
+          cfg.get("repos") == [] and not radar.list_crews("acme", "ghost"),
+          str(cfg)[:200])
+    repo_state_reply[:] = ["unknown", "no github token (test)"]
+    st, out = api.dispatch("POST", "/projects/ghost-proj/radar/register")
+    check("guard: unknown (no token / API down) is not a refusal — proceeds",
+          st == 200 and out.get("action") == "appended", str(out)[:200])
+    repo_state_reply[:] = ["exists", "patched (test)"]
 
     # --- 5. lock contention: a held lock is waited out, then an honest error --
     write_cfg({"repos": []})

@@ -32,23 +32,33 @@ The app opens on the **Stable** channel. Its headline feature is the
 **Issue Radar Project Importer** wizard (`GET /projects/scan` +
 `POST /projects/bulk-import`): point it at a parent folder, it enumerates
 the subfolders, you pick the ones to import, and each selected folder is
-registered in the project registry, **categorised** (by the parent folder's
-name or a custom label), put into **Issue Radar**, and given its **own
-crew** so Issue Radar picks up issues for it — each crew's name varies
-per project (a seeded rotation over Issue Radar's name pool keyed on
-`owner/repo`, so a bulk import never stands up a fleet of identically
-named crews, and re-runs stay deterministic). Re-running is idempotent —
-an existing project is updated in place, never duplicated.
+registered in the project registry and **categorised** (by the parent
+folder's name or a custom label). **Issue Radar registration and its
+named crew follow the REAL GitHub repo** — the folder's git origin, or
+one the import creates on opt-in — while a derived slug with no repo
+behind it stays honestly **radar-pending** (never tagged on a guess;
+the record's `radar.registered` flag stays false until a real
+registration succeeds). Crews are named per project (a seeded rotation
+over Issue Radar's name pool keyed on `owner/repo`, so a bulk import
+never stands up a fleet of identically named crews, and re-runs stay
+deterministic). Re-running is idempotent — an existing project is
+updated in place, never duplicated.
 
 Beneath the wizard, a collapsible **project list** shows every registered
 project as a compact checkbox table — click a row (or focus it and press
 Enter) to open that project's overview: a Stable-channel view of its own,
 led by the **Project Setup Health Check Dashboard** — a per-step stepper
-with **Validate GitHub Setup** / **Validate Radar Setup** buttons (no
-disable toggle here; the Experimental console keeps its own), and the
-repo & git facts (folder, git status, baseline, origin + remotes, marker,
-harnesses) injected as indented rows under the step they inform, read
-live from the folder on disk. Select one or more and
+where **a green step carries no button** (if it's set up, it IS set up):
+the GitHub step keeps **Fix GitHub Setup** only while the live check is
+red (the owner-asked remediation — pick owner, repo name and visibility,
+then create + commit + push), and an unconnected radar step keeps
+**Register in Radar** — the repo's row in Issue Radar's config plus one
+named crew, the importer's registration, disabled while GitHub says the
+repo isn't there and refused on a definitive GitHub 404 (no disable
+toggle here; the Experimental console keeps its own), and the repo & git
+facts (folder, git status, baseline, origin + remotes, marker, harnesses)
+injected as indented rows under the step they inform, read live from the
+folder on disk. Select one or more and
 hit **Deregister selected** for the polite exit: the repo's row is removed from
 Issue Radar's registry, its live crews are **retired** (the record is kept
 on disk, hidden from the crew list — mirroring Issue Radar's own

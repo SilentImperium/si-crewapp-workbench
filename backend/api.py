@@ -443,6 +443,24 @@ def _route(method, path, body=None):
             return 404, {"error": "no such project: %s" % pid}
         repo = proj.get("repo") or {}
         owner, name = repo.get("owner"), repo.get("repo")
+        # the importer's honesty rule, one-click edition: Issue Radar
+        # only ever watches a REAL repo. A definitive GitHub 404
+        # (trustworthy WITH a token) refuses right here — registering a
+        # repo that does not exist is exactly the phantom row 0.7.12
+        # took out of the importer. "unknown" (no token / API down) is
+        # NOT a refusal: the dashboard only offers the click while the
+        # git step's live check says the repo exists, and register's
+        # own permissions note reports the lookup state. A missing
+        # owner/repo skips the guard — radar.register below refuses
+        # that with its own clean error.
+        if owner and name:
+            state, why = github.github_repo_state(doc, owner, name)
+            if state == "missing":
+                return 400, {"error": "%s/%s does not exist on GitHub (%s) "
+                                      "— create it first (Fix GitHub "
+                                      "Setup); Issue Radar only watches "
+                                      "real repos"
+                             % (owner, name, why)}
         try:
             out = radar.register(doc, owner, name)
         except ValueError as e:

@@ -22,6 +22,7 @@ os.environ["KIROCREW_HOME"] = CREW_HOME
 
 import api      # noqa: E402
 import foreman  # noqa: E402
+import github   # noqa: E402
 import mcp      # noqa: E402
 import radar    # noqa: E402
 
@@ -29,6 +30,10 @@ DATA = tempfile.mkdtemp(prefix="siwb-mcp-data-")
 WORK = tempfile.mkdtemp(prefix="siwb-mcp-work-")
 fails = []
 checks = 0
+# hermetic: no network for the register route's real-repo guard (the
+# route refuses only a DEFINITIVE GitHub 404; "exists" is the happy
+# default every registration test below assumes)
+github.github_repo_state = lambda doc, o, n: ("exists", "patched (test)")
 
 
 def check(name, cond, detail=""):
