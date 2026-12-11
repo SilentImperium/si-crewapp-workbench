@@ -1260,10 +1260,12 @@ function stableProjectView(pid) {
           // full-width so its buttons read as one horizontal row
           quickOpenCard(pid, proj),
           identityCard(proj, c),
-          radarCard(pid, c),
-          configGenerateCard(pid, proj),
-          provisionCard(pid, proj, c),
-          fileBrowserCard(pid)));
+          radarCard(pid, c)));
+          // parked from the Stable view for now (0.7.4): the loadout
+          // & harnesses generator and the provisioning card still
+          // live in the Experimental console; the project-files
+          // browser (and its bounded /tree + /file endpoints) stay
+          // in the backend, dormant, until they earn their place.
     })
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
@@ -1359,120 +1361,6 @@ function quickOpenCard(pid, proj) {
       "guarded actions on this project's own folder — the backend only "
       + "ever launches fixed command shapes against the registered "
       + "path"));
-}
-
-/** Project files: the bounded, read-only browser. A fold card (house
- *  pattern) — the listing is fetched on first open only, and every
- *  request stays inside the project folder (fsbrowse enforces it). */
-function fileBrowserCard(pid) {
-  const body = h("div", {});
-  const det = h("details", { class: "card foldcard" },
-    h("summary", {}, h("span", { class: "tri" }), "Project files"),
-    body);
-  let built = false;
-  det.ontoggle = () => {
-    if (det.open && !built) {
-      built = true;
-      body.replaceChildren(fileBrowser(pid));
-    }
-  };
-  return det;
-}
-
-function fileBrowser(pid) {
-  let cur = "";                       // the relative dir on display
-  const crumb = h("div", { class: "btnrow" });
-  const listBox = h("div", {});
-  const prevBox = h("div", {});
-  const joinRel = (name) => cur ? cur + "/" + name : name;
-  const upRel = () => cur.split("/").slice(0, -1).join("/");
-
-  const openFile = async (rel) => {
-    prevBox.replaceChildren(loading("preview"));
-    try {
-      const f = await api("/projects/" + pid + "/file?sub="
-        + encodeURIComponent(rel));
-      prevBox.replaceChildren(
-        h("h4", {}, f.path),
-        h("p", { class: "muted" },
-          f.size + " bytes" + (f.truncated ? " — showing the first 64 KiB"
-            : "")),
-        h("pre", {
-          style: "max-height:320px;overflow:auto;margin:0;"
-            + "background:var(--panel2);padding:8px;border-radius:6px;"
-            + "font-size:12px;white-space:pre-wrap",
-        }, f.text));
-    } catch (e) { prevBox.replaceChildren(errBox(e.message)); }
-  };
-
-  const loadDir = async (rel) => {
-    cur = rel || "";
-    drawCrumbs();
-    listBox.replaceChildren(loading("files"));
-    try {
-      const t = await api("/projects/" + pid + "/tree?sub="
-        + encodeURIComponent(cur));
-      drawListing(t);
-    } catch (e) { listBox.replaceChildren(errBox(e.message)); }
-  };
-
-  const drawCrumbs = () => {
-    const kids = [h("button", { class: "ghost" }, "root")];
-    kids[0].onclick = () => loadDir("");
-    let acc = "";
-    for (const seg of (cur ? cur.split("/") : [])) {
-      acc = acc ? acc + "/" + seg : seg;
-      const at = acc;
-      kids.push(h("span", { class: "muted" }, "›"));
-      const b = h("button", { class: "ghost" }, seg);
-      b.onclick = () => loadDir(at);
-      kids.push(b);
-    }
-    crumb.replaceChildren(...kids);
-  };
-
-  const drawListing = (t) => {
-    const rows = [];
-    if (cur) {
-      const up = h("tr", { style: "cursor:pointer" },
-        h("td", {}, h("span", { class: "chip dim" }, "up")),
-        h("td", { class: "muted" }, upRel() || "(root)"),
-        h("td", {}));
-      up.onclick = () => loadDir(upRel());
-      rows.push(up);
-    }
-    for (const e of t.entries) {
-      const rel = joinRel(e.name);
-      const tr = h("tr", { style: "cursor:pointer" },
-        h("td", {}, h("span", { class: e.dir ? "chip dim" : "chip green" },
-          e.dir ? "dir" : "file")),
-        h("td", {}, e.name),
-        h("td", { class: "muted" },
-          e.dir ? "" : (e.size == null ? "?" : e.size + " B")));
-      tr.onclick = () => e.dir ? loadDir(rel) : openFile(rel);
-      rows.push(tr);
-    }
-    listBox.replaceChildren(
-      rows.length
-        ? h("div", { class: "tblwrap" },
-            h("table", {},
-              h("tr", {}, h("th", { scope: "col" }, ""),
-                h("th", { scope: "col" }, "name"),
-                h("th", { scope: "col" }, "size")),
-              rows))
-        : emptyBox("empty folder"),
-      t.truncated
-        ? h("p", { class: "muted" },
-            "too many entries to list fully (capped) — narrow the view")
-        : null);
-  };
-
-  loadDir("");
-  return h("div", {},
-    h("p", { class: "muted" },
-      "Read-only and bounded: everything stays inside the project "
-      + "folder, previews are capped at 64 KiB and refuse binaries."),
-    crumb, listBox, h("h4", {}, "Preview"), prevBox);
 }
 
 // Owner candidates for the per-row dropdown: the settings default owner
