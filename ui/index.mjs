@@ -1260,11 +1260,15 @@ function stableProjectView(pid) {
     // the console fetch carries the record AND the repo & git detection
     // (c.detect) the dashboard injects under each step; /setup rides
     // alongside for the NAMED steps (the console's own steps carry ids
-    // only) — the same pairing the Experimental console uses.
+    // only) — the same pairing the Experimental console uses; GitHub
+    // identities (best-effort) feed the owner pick-list in the fix
+    // flow, so the remediation asks where the repo goes instead of
+    // assuming the record's owner
     api("/projects/" + pid + "/console"),
     api("/projects/" + pid + "/setup").catch(() => null),
+    api("/github/identity").catch(() => null),
   ])
-    .then(([c, steps]) => {
+    .then(([c, steps, ident]) => {
       const proj = c.project || {};
       // named steps where the pipeline knows them; the console's
       // live-verified steps as the fallback
@@ -1283,7 +1287,7 @@ function stableProjectView(pid) {
               reg ? "radar on" : "radar off"),
             h("span", { class: "pid" }, pid))),
         h("div", { class: "cgrid" },
-          healthDashboard(named, pid, c),
+          healthDashboard(named, pid, c, ident),
           // the daily-moves bar sits directly under the dashboard,
           // full-width so its buttons read as one horizontal row
           quickOpenCard(pid, proj),
@@ -2790,7 +2794,7 @@ function intelCard(c) {
  * Experimental console keeps its own plain Setup pipeline card — left
  * there deliberately, to be built out incrementally.
  */
-function healthDashboard(steps, pid, c) {
+function healthDashboard(steps, pid, c, ident) {
   const all = steps || [];
   const enabled = all.filter((s) => s.enabled !== false);
   const done = enabled.filter((s) => s.status === "done").length;
@@ -2799,7 +2803,10 @@ function healthDashboard(steps, pid, c) {
   // the git-baseline run is a REAL remediation — it creates the missing
   // repo on GitHub, commits what's on disk and pushes. While the live
   // check is red the button says "fix", not "validate": a remediation
-  // hidden behind a validate label is a remediation nobody finds.
+  // hidden behind a validate label is a remediation nobody finds. And
+  // the fix asks WHERE the repo goes first (owner pick-list) — the
+  // record's owner may be a silently-applied default, and a repo created
+  // in the wrong org is the failure worth guarding.
   const ghStep = all.find((s) => s.id === "git-baseline");
   const ghFix = !ghStep || ghStep.status !== "done";
   return h("details", {
@@ -2822,10 +2829,12 @@ function healthDashboard(steps, pid, c) {
     h("p", { class: "muted" },
       ghFix
         ? "The GitHub side isn't verified yet — 'Fix GitHub Setup' does "
-          + "the real work: creates the repo on GitHub if it's missing, "
-          + "commits what's on disk and pushes (idempotent, safe to "
-          + "re-run). The indented rows carry the repo & git facts "
-          + "exactly as the folder on disk reports them."
+          + "the real work: it asks which owner and repo name the repo "
+          + "should go under (nothing is created until you confirm), "
+          + "then creates it on GitHub if it's missing, commits what's "
+          + "on disk and pushes (idempotent, safe to re-run). The "
+          + "indented rows carry the repo & git facts exactly as the "
+          + "folder on disk reports them."
         : "Validate a step on demand — idempotent, safe to re-run. The "
           + "indented rows carry the repo & git facts exactly as the "
           + "folder on disk reports them; git-baseline's status is "
@@ -2843,6 +2852,12 @@ function healthDashboard(steps, pid, c) {
         "radar-onboard": "live-verifies the Issue Radar registry; "
           + "registering is the one-click button on the Issue Radar card",
       },
+      // while the GitHub side is red the run button becomes the
+      // owner-asked remediation flow; green -> the plain validate
+      // button stands (its label/tooltip above)
+      actions: ghFix
+        ? { "git-baseline": () => gitFixFlow(pid, c.project || {}, ident) }
+        : null,
       hideDisable: true,
       facts: (s) => stepFacts(s, c),
     }));
@@ -2906,16 +2921,42 @@ function stepFacts(s, c) {
   return null;
 }
 
+/** Banner the REAL outcome of a setup/run: a step that didn't reach
+ *  "done" (e.g. an unconfigured provisioning approach) must never
+ *  masquerade as a green success. failed -> red, ran-but-stalled ->
+ *  amber, done-with-notes -> ok. Shared by the plain stepper run and
+ *  the remediation flow, which must report identically. */
+function bannerStepResults(out) {
+  const results = out || [];
+  const failed = results.filter((r) => r.status === "failed");
+  if (failed.length) {
+    banner(failed.map((r) => r.id + ": " + (r.note || "failed")).join(" · "));
+    return;
+  }
+  const stalled = results.filter((r) => r.status !== "done" && r.note);
+  if (stalled.length) {
+    // ran but didn't complete (placeholder / needs a follow-up) —
+    // amber, deliberately not green
+    banner(stalled.map((r) => r.id + ": " + r.note).join(" · "), "warn");
+    return;
+  }
+  const notes = results.filter((r) => r.status === "done" && r.note);
+  if (notes.length) {
+    banner(notes.map((r) => r.id + ": " + r.note).join(" · "), "ok");
+  }
+}
+
 /**
  * The setup pipeline as a vertical stepper: status rail + dot per step,
  * name / id / status chip, note underneath, and — when `pid` is given —
  * run and disable actions on the right. Read-only when pid is null.
  * `opts` (all optional) restyles it per caller WITHOUT touching the
  * Experimental console's plain usage: { labels: {stepId: runButtonLabel},
- * titles: {stepId: runButtonTooltip}, hideDisable, facts: step -> node }
- * — the Stable health dashboard uses all four (per-step Fix/Validate
- * labels + tooltips, no disable toggle, and the repo & git facts
- * injected as indented rows under each step).
+ * titles: {stepId: runButtonTooltip}, actions: {stepId: step -> node},
+ * hideDisable, facts: step -> node } — the Stable health dashboard uses
+ * all five (per-step Fix/Validate labels + tooltips, the git-baseline
+ * owner-asked remediation flow while red, no disable toggle, and the
+ * repo & git facts injected as indented rows under each step).
  */
 function pipelineView(steps, pid, opts) {
   if (!steps || !steps.length) {
@@ -2928,26 +2969,7 @@ function pipelineView(steps, pid, opts) {
       const out = await api(`/projects/${pid}/setup/run`,
         { method: "POST", body: { step: s.id } });
       render();
-      // Banner the REAL outcome, not just the HTTP status: a step that
-      // didn't reach "done" (e.g. an unconfigured provisioning approach)
-      // must never masquerade as a green success.
-      const results = out || [];
-      const failed = results.filter((r) => r.status === "failed");
-      if (failed.length) {
-        banner(failed.map((r) => r.id + ": " + (r.note || "failed")).join(" · "));
-        return;
-      }
-      const stalled = results.filter((r) => r.status !== "done" && r.note);
-      if (stalled.length) {
-        // ran but didn't complete (placeholder / needs a follow-up) —
-        // amber, deliberately not green
-        banner(stalled.map((r) => r.id + ": " + r.note).join(" · "), "warn");
-        return;
-      }
-      const notes = results.filter((r) => r.status === "done" && r.note);
-      if (notes.length) {
-        banner(notes.map((r) => r.id + ": " + r.note).join(" · "), "ok");
-      }
+      bannerStepResults(out);
     } catch (e) { banner(e.message); }
   };
   const toggleStep = (s, enabled) => async () => {
@@ -2973,15 +2995,106 @@ function pipelineView(steps, pid, opts) {
               "skipped")),
         s.note ? h("div", { class: "pnote" }, s.note) : null,
         (opts && opts.facts) ? opts.facts(s) : null),
-      pid ? h("div", { class: "pacts btnrow" },
-        h("button", { onclick: runStep(s),
-          title: (opts && opts.titles && opts.titles[s.id]) || null },
-          (opts && opts.labels && opts.labels[s.id]) || "run check"),
-        (opts && opts.hideDisable) ? null
-          : h("button", { class: "ghost",
-              onclick: toggleStep(s, enabled) },
-              enabled ? "disable" : "enable")) : null);
+      pid ? ((opts && opts.actions && opts.actions[s.id])
+        ? opts.actions[s.id](s)
+        : h("div", { class: "pacts btnrow" },
+            h("button", { onclick: runStep(s),
+              title: (opts && opts.titles && opts.titles[s.id]) || null },
+              (opts && opts.labels && opts.labels[s.id]) || "run check"),
+            (opts && opts.hideDisable) ? null
+              : h("button", { class: "ghost",
+                  onclick: toggleStep(s, enabled) },
+                  enabled ? "disable" : "enable"))) : null);
   }));
+}
+
+/**
+ * The GitHub remediation WITH THE OWNER ASKED — never assumed. The fix
+ * creates a repo on GitHub under an owner, and the record's owner may be
+ * a silently-applied settings default or an inferred slug; creating under
+ * the wrong org is exactly the failure worth guarding. So the button
+ * opens a panel that states the precise target, offers every discovered
+ * identity (and the record's owner, preselected) as a pick, lets the repo
+ * name be corrected, previews the live target, and only then writes the
+ * chosen owner/repo to the record and runs the step. No identities in
+ * hand (no token / API down) -> a plain text owner field.
+ */
+function gitFixFlow(pid, proj, ident) {
+  const repo = proj.repo || {};
+  const recOwner = (repo.owner || "").trim();
+  const wrap = h("div", { class: "pacts btnrow" });
+  const openBtn = h("button", {
+    title: "creates the repo on GitHub if it's missing, commits what's on "
+      + "disk and pushes — asks which owner and repo first; never "
+      + "clobbers an existing origin remote",
+    onclick: () => wrap.replaceChildren(panel()),
+  }, "Fix GitHub Setup");
+  const panel = () => {
+    // candidates: the record's owner always (it's the preselected
+    // target, even when no identity list confirms it), then the
+    // authenticated login and the user's orgs from OAuth. The pick-list
+    // only makes sense WITH identities to pick from — no token / API
+    // down -> a plain text owner field instead.
+    const cands = [];
+    const push = (o) => {
+      o = (o || "").trim();
+      if (o && !cands.includes(o)) cands.push(o);
+    };
+    push(recOwner);
+    if (ident) { push(ident.login); (ident.orgs || []).forEach(push); }
+    const ownerField = ident && cands.length
+      ? h("select", { "aria-label": "GitHub owner" },
+          cands.map((v) => h("option",
+            { value: v, selected: v === recOwner ? "" : null }, v)))
+      : h("input", { type: "text", "aria-label": "GitHub owner",
+          value: recOwner });
+    const repoIn = h("input", { type: "text", "aria-label": "GitHub repo name",
+      value: repo.repo || proj.id || "" });
+    const target = h("span", { class: "hint" });
+    const confirmBtn = h("button", { disabled: "" }, "create & push");
+    const refresh = () => {
+      const o = (ownerField.value || "").trim();
+      const r = (repoIn.value || "").trim();
+      target.replaceChildren(document.createTextNode(o && r
+        ? "target: " + o + "/" + r + " — nothing is created until you "
+          + "confirm; the record's owner/repo are corrected first"
+        : "owner and repo name are both required"));
+      confirmBtn.disabled = !(o && r);
+    };
+    ownerField.addEventListener("change", refresh);
+    ownerField.addEventListener("input", refresh);
+    repoIn.addEventListener("input", refresh);
+    confirmBtn.onclick = async () => {
+      confirmBtn.disabled = true;
+      try {
+        const o = ownerField.value.trim();
+        const r = repoIn.value.trim();
+        // the step runs against the RECORD, so the chosen owner/repo go
+        // there first — a correction made here is what gets created
+        if (o !== recOwner || r !== (repo.repo || "")) {
+          await api(`/projects/${pid}/update`,
+            { method: "POST", body: { owner: o, repo: r } });
+        }
+        const out = await api(`/projects/${pid}/setup/run`,
+          { method: "POST", body: { step: "git-baseline" } });
+        render();
+        bannerStepResults(out);
+      } catch (e) { banner(e.message); confirmBtn.disabled = false; }
+    };
+    refresh();
+    return h("div", { class: "inlineform" },
+      h("span", { class: "muted" },
+        "confirm where the repo goes before anything is created:"),
+      h("label", { class: "f" }, "GitHub owner ", ownerField),
+      h("label", { class: "f" }, "repo name ", repoIn),
+      target,
+      h("div", { class: "btnrow" },
+        confirmBtn,
+        h("button", { class: "ghost", "aria-label": "cancel",
+          onclick: () => wrap.replaceChildren(openBtn) }, "cancel")));
+  };
+  wrap.append(openBtn);
+  return wrap;
 }
 
 function updForm(proj, ident) {
