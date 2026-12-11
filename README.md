@@ -82,13 +82,36 @@ Experimental tab at all and opens straight on Stable.
 **The workbench checks its own settings.** On boot — and again after a
 settings save, a GitHub authorize, or a deauthorise — it verifies the two
 things the app needs to run: GitHub OAuth (a Client ID in settings **and**
-an installed token; both OAuth flows refuse without one) and an LLM model
+a token GitHub still accepts; both OAuth flows refuse without one, and an
+expired or revoked token 401s every call, so the check probes GitHub with
+`GET /user` rather than trusting presence) and an LLM model
 selected in Settings → AI Agent Endpoint Settings. Anything missing raises a persistent,
 non-dismissible banner under the topbar — *"App not set up: …"* — naming
 each gap and offering **Open Settings**; it is inserted by DOM surgery,
 never a re-render, so unsaved Settings edits survive, and it disappears
 the moment the checks are green. An unreachable backend is not treated as
-an unconfigured app: no banner.
+an unconfigured app: no banner — same for the health probe itself:
+"unreachable" (network down) never blocks the app.
+
+**The token card names the token's state.** Settings → GitHub used to
+report only presence — *"✓ token present"* — which is exactly how an
+expired token hid behind a green tick while every GitHub call 401-ed.
+The card now probes GitHub (`GET /github/token/health` → `GET /user`)
+and states what is so: **valid** (signed in as …, scopes listed for
+classic OAuth tokens; fine-grained `github_pat_…` tokens are typed
+apart), **expired or revoked** (401 — replace it), **forbidden** (403 —
+scopes or org policy), or **unreachable** (network down — not an alarm,
+fail-open). Install provenance rides along (*installed 12-11 16:34 via
+device-flow*): `settings.github.token_meta` is stamped by all three
+install paths — device flow, legacy web callback, manual paste — and
+cleared by Deauthorise so a stale provenance can't outlive its token.
+Beside Authorize, an **Or paste a token** row is the replacement path
+when the device flow is not an option (no Client ID yet, approval page
+blocked) or a PAT is already in hand: paste a fine-grained or classic
+token, press **Install token**, and the health probe immediately
+confirms — or names the failure. The boot banner follows the probe: an
+expired or revoked token raises the same *"App not set up"* banner as a
+missing one.
 
 **Authorize saves the GitHub card first.** The device flow reads the
 Client ID from the *saved* settings, so typing one and clicking

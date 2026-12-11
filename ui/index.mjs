@@ -120,6 +120,9 @@ function setupBannerEl() {
   } else if (!s.ghToken) {
     items.push("GitHub OAuth — no token yet; click Authorize GitHub "
       + "(Settings → GitHub)");
+  } else if (s.tokDead) {
+    items.push("GitHub OAuth — token expired or revoked; replace it in "
+      + "Settings → GitHub (Authorize, or paste a fresh token)");
   }
   if (!s.llmModel) {
     items.push("LLM — no model selected "
@@ -155,28 +158,38 @@ function syncSetupBanner() {
 
 /**
  * The app-setup check. GitHub OAuth needs a Client ID in settings AND an
- * authorised token (both the web and device flows 400 without one); the
- * foreman needs an LLM model (Settings → AI Agent Endpoint Settings).
+ * authorised token that GitHub STILL ACCEPTS (both the web and device
+ * flows 400 without one; a stored-but-expired token 401s every call —
+ * presence alone lied, so the health probe joins the check); the foreman
+ * needs an LLM model (Settings → AI Agent Endpoint Settings).
  * Fetched into state.setup on boot / settings save /
  * authorize / deauthorise; syncSetupBanner shows what is missing.
  * Fail-open: unreadable settings (backend down, not booted yet) is NOT
- * the same as an unconfigured app — no banner.
+ * the same as an unconfigured app — no banner. Same for the health probe
+ * itself: "unreachable" (network down) never blocks the app.
  */
 function checkSetup() {
   return Promise.all([
     api("/settings").catch(() => null),
     api("/github/token").catch(() => null),
-  ]).then(([s, tok]) => {
+    api("/github/token/health").catch(() => null),
+  ]).then(([s, tok, health]) => {
     if (!s) { state.setup = null; syncSetupBanner(); return; }
     const gh = s.github || {};
     const wf = s.workflow || {};
     const ghClientId = String(gh.client_id || "").trim() !== "";
     const ghToken = !!(tok && tok.present);
+    // A dead token is NOT setup: every GitHub call behind it fails and
+    // the fix is a replacement in Settings → GitHub. Only "expired"
+    // (401) and "forbidden" (403) count — "unreachable" is the network,
+    // not the token, and stays fail-open.
+    const tokDead = !!(health && (health.state === "expired"
+      || health.state === "forbidden"));
     const llmModel = String(wf.model || "").trim() !== ""
       || String(wf.model_custom || "").trim() !== "";
     state.setup = {
-      ghClientId, ghToken, llmModel,
-      ok: ghClientId && ghToken && llmModel,
+      ghClientId, ghToken, tokDead, llmModel,
+      ok: ghClientId && ghToken && !tokDead && llmModel,
     };
     syncSetupBanner();
   }).catch(() => {}); // the setup check must never break the app
@@ -2913,20 +2926,60 @@ function settingsTab() {
     }
   };
 
-  // Token status. The token lives in a file under the app data dir — an
-  // internal detail: Authorize writes it, Deauthorise removes it, and the
-  // user never has to know its name or path. Status never shows the token
+  // Token status — health-aware. Presence alone lied: an expired token
+  // is still "present" and silently 401s every later call, which is how
+  // a dead token used to hide behind "✓ token present". The card now
+  // probes GitHub (GET /github/token/health -> GET /user) and NAMES the
+  // state — valid / expired / forbidden / unreachable — plus the install
+  // provenance (settings.github.token_meta: when, via which flow), so an
+  // expiry is fixed the moment it is seen. Status never shows the token
   // itself. It also drives the Authorize/Deauthorise button below:
   // present -> Deauthorise.
   const tokStatus = h("div", { class: "hint" });
+  const tokLine = (cls, txt) => h("span", { class: cls }, txt);
+  const tokStatusEl = (hh) => {
+    const st = hh && hh.state;
+    const main = st === "valid"
+      ? tokLine("", "✓ token valid — signed in as " + ((hh && hh.login) || "?")
+          + (hh.token_type === "fine-grained"
+            ? " (fine-grained)"
+            : (hh.scopes && hh.scopes.length)
+              ? " (scopes: " + hh.scopes.join(", ") + ")" : ""))
+      : st === "expired"
+        ? tokLine("dangerhint", "✗ token expired or revoked — GitHub "
+            + "rejects it (HTTP 401). Every GitHub call fails until it is "
+            + "replaced: Authorize GitHub below, or paste a fresh token.")
+        : st === "forbidden"
+          ? tokLine("dangerhint", "✗ token rejected (HTTP 403 — scopes or "
+              + "org policy): " + ((hh && hh.detail) || ""))
+          : st === "unreachable"
+            // fail-open: the network is down, not necessarily the token
+            ? tokLine("hint", "token present — could not check it against "
+                + "github.com (network?); not an alarm, GitHub calls may "
+                + "still work")
+            : tokLine("dangerhint", "✗ " + ((hh && hh.detail)
+                || "token check failed"));
+    const prov = (hh && hh.installed_at)
+      ? tokLine("muted", " — installed " + shortTs(hh.installed_at)
+          + " via " + (hh.source || "?"))
+      : null;
+    return prov ? h("span", {}, main, prov) : main;
+  };
   const refreshTok = () => {
     api("/github/token").then((r) => {
-      tokStatus.replaceChildren(r.present
-        ? h("span", {}, "✓ token present — installed by Authorize, "
-            + "removed by Deauthorise")
-        : h("span", { class: "dangerhint" },
-            "✗ no token yet — click Authorize GitHub to install one"));
       setAuthMode(r.present ? "deauth" : "auth");
+      if (!r.present) {
+        tokStatus.replaceChildren(tokLine("dangerhint",
+          "✗ no token yet — click Authorize GitHub to install one"));
+        return;
+      }
+      tokStatus.replaceChildren(tokLine("muted",
+        "token present — checking it against github.com…"));
+      return api("/github/token/health")
+        .then((hh) => tokStatus.replaceChildren(tokStatusEl(hh)))
+        .catch(() => tokStatus.replaceChildren(tokLine("hint",
+          "token present — health check unavailable (backend?); a dead "
+          + "token would 401 every GitHub call")));
     }).catch((e) => tokStatus.replaceChildren(errBox(e.message)));
   };
 
@@ -3133,6 +3186,42 @@ function settingsTab() {
     }
   };
 
+  // Replace-by-paste: the escape hatch for a dead token when the device
+  // flow is not an option (no Client ID yet, the approval page blocked)
+  // or a PAT is already in hand. POST /github/token writes the file and
+  // stamps provenance ("manual-paste"); the token is never echoed back.
+  const pasteInput = h("input", {
+    type: "password", autocomplete: "off",
+    placeholder: "ghp_… or github_pat_…",
+    "aria-label": "paste a GitHub token",
+  });
+  const pasteBtn = h("button", {
+    type: "button", class: "ghost",
+    title: "write this token to the app's token file, replacing whatever "
+      + "is installed",
+  }, "Install token");
+  pasteBtn.onclick = async () => {
+    const tok = pasteInput.value.trim();
+    if (!tok) { banner("paste a token first — the field is empty"); return; }
+    pasteBtn.disabled = true;
+    try {
+      await api("/github/token", { method: "POST", body: { token: tok } });
+      pasteInput.value = "";
+      banner("token installed ✓", "ok");
+      refreshTok();  // -> health probe: valid, or the failure named
+      checkSetup();  // the setup banner's GitHub item follows the health
+    } catch (e) {
+      banner(e.message);
+    } finally {
+      pasteBtn.disabled = false;
+    }
+  };
+  const tokPaste = h("div", { class: "modelrow" }, "Or paste a token",
+    h("div", { class: "ctl" }, pasteInput, pasteBtn),
+    h("span", { class: "hint" },
+      "fine-grained (github_pat_…) or classic — replaces whatever is "
+      + "installed; the device flow above is the normal path"));
+
   const gh = h("div", { class: "card" },
     h("h3", {}, "GitHub"),
     field("Client ID", "github.client_id", input("text", "register a GitHub OAuth App"),
@@ -3143,6 +3232,7 @@ function settingsTab() {
     tokStatus,
     authSlot,
     devBox,
+    tokPaste,
     h("div", { class: "modelrow" }, "Default owner",
       h("div", { class: "ctl" },
         reg("github.default_owner", ownerSel), identBtn),

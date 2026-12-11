@@ -57,6 +57,99 @@ def identity(store):
     }
 
 
+def _health_fetch(url, headers, timeout):
+    """One read-only probe for token_health: returns (status, headers,
+    body) and NEVER raises — a network failure comes back as status None
+    so 'can't check' stays a distinct state from 'rejected'."""
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            try:
+                body = json.loads(r.read() or b"{}")
+            except Exception:  # noqa: BLE001 — body is best-effort
+                body = {}
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, \
+                body
+    except urllib.error.HTTPError as e:
+        try:
+            hdrs = {k.lower(): v for k, v in e.headers.items()}
+        except Exception:  # noqa: BLE001 — headers are best-effort
+            hdrs = {}
+        try:
+            body = json.loads(e.read() or b"{}")
+        except Exception:  # noqa: BLE001 — body is best-effort
+            body = {}
+        return e.code, hdrs, body
+    except Exception as e:  # noqa: BLE001 — unreachable is a state
+        return None, {}, {"message": str(e)}
+
+
+def token_health(doc, fetch=None):
+    """Read-only: is the STORED token still accepted by GitHub? Settings'
+    token card asks this so an expired or revoked token is NAMED instead
+    of silently 401-ing every later call. States: missing (no file),
+    valid (GET /user says 200 — login and, for classic OAuth tokens, the
+    X-OAuth-Scopes list reported), expired (401 — the token expired or
+    was revoked: replace it), forbidden (403 — scopes or organisation
+    policy), unreachable (network down or GitHub unreachable — NOT an
+    alarm, fail-open), error (anything else, verbatim). Fine-grained
+    tokens (github_pat_…) carry no X-OAuth-Scopes header, so they are
+    typed apart and their permissions live in the token's own repository
+    list. Install provenance (when, and by which flow) is recorded by
+    the install routes as settings.github.token_meta. ``fetch`` is
+    injectable for hermetic tests."""
+    meta = ((doc.get("settings", {}).get("github", {}) or {})
+            .get("token_meta") or {})
+    out = {"present": False, "state": "missing", "token_type": None,
+           "login": None, "scopes": [], "detail": "",
+           "installed_at": meta.get("installed_at"),
+           "source": meta.get("source")}
+    tok = _token(doc)
+    if not tok:
+        out["detail"] = ("no token installed — click Authorize GitHub "
+                         "(device flow) or paste a fresh token under "
+                         "Install token")
+        return out
+    out["present"] = True
+    out["token_type"] = ("fine-grained" if tok.startswith("github_pat_")
+                         else "oauth")
+    if fetch is None:
+        fetch = _health_fetch
+    st, hdrs, body = fetch(
+        "https://api.github.com/user",
+        {"Authorization": "token " + tok,
+         "Accept": "application/vnd.github+json",
+         "User-Agent": "si-crewapp-workbench"}, 15)
+    msg = body.get("message") if isinstance(body, dict) else ""
+    if st == 200:
+        out["state"] = "valid"
+        out["login"] = body.get("login") if isinstance(body, dict) else None
+        if out["token_type"] == "oauth":
+            out["scopes"] = [s.strip() for s in
+                             (hdrs.get("x-oauth-scopes") or "").split(",")
+                             if s.strip()]
+        out["detail"] = "accepted by GitHub — signed in as " + \
+            (out["login"] or "?")
+    elif st == 401:
+        out["state"] = "expired"
+        out["detail"] = ("GitHub rejected the stored token (HTTP 401 Bad "
+                         "credentials — it expired or was revoked): "
+                         "replace it in this card; every GitHub call "
+                         "fails until then")
+    elif st == 403:
+        out["state"] = "forbidden"
+        out["detail"] = ("GitHub refused the stored token (HTTP 403 — "
+                         "scopes or organisation policy): " + (msg or ""))
+    elif st is None:
+        out["state"] = "unreachable"
+        out["detail"] = ("could not reach GitHub to check the token "
+                         "(network?): " + (msg or ""))
+    else:
+        out["state"] = "error"
+        out["detail"] = "github api /user said HTTP %s: %s" % (st, msg)
+    return out
+
+
 VISIBILITIES = ("private", "public", "internal")
 
 

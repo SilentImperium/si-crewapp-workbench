@@ -127,7 +127,19 @@ def _check_harness_ids(store, ids):
                          % ", ".join(str(b) for b in bad))
 
 
-def _install_token(tok):
+def _stamp_token_meta(d, source):
+    """Record WHEN and by which flow a token was installed, under
+    settings.github.token_meta — the Settings token card shows it, so an
+    expiry has provenance ("installed … via device-flow") instead of
+    arriving as a surprise 401. ``d`` is the live store document."""
+    gh = d.setdefault("settings", {}).setdefault("github", {})
+    gh["token_meta"] = {
+        "installed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "source": source,
+    }
+
+
+def _install_token(tok, source="device-flow"):
     """Write an access token into the token file (0600, same file the legacy
     web-flow callback writes) and clear any pending device state. Returns
     the token file path."""
@@ -140,6 +152,7 @@ def _install_token(tok):
 
     def mut(d):
         d.pop("oauth_device", None)
+        _stamp_token_meta(d, source)
     _STORE.save(mut)
     return tpath
 
@@ -228,6 +241,13 @@ def _route(method, path, body=None):
             os.remove(path)
         except OSError as e:
             return 500, {"error": "could not remove the token file: %s" % e}
+
+        def mut(d):
+            # provenance dies with the token: a stale "installed via …"
+            # next to a missing file would lie about the state
+            gh = d.get("settings", {}).get("github") or {}
+            gh.pop("token_meta", None)
+        _STORE.save(mut)
         return 200, {"removed": True, "path": path}
     if p == "/github/token" and m == "POST":
         tok = ((body or {}).get("token") or "").strip()
@@ -247,9 +267,22 @@ def _route(method, path, body=None):
                 os.chmod(path, 0o600)
             except OSError:
                 pass  # Windows has no meaningful chmod; the data dir is private
+            def mut(d):
+                _stamp_token_meta(d, "manual-paste")
+            _STORE.save(mut)
             return 200, {"ok": True, "path": path}
         except OSError as e:
             return 500, {"error": "could not write the token file: %s" % e}
+    if p == "/github/token/health" and m == "GET":
+        # Is the STORED token still accepted by GitHub? (GET /user probe —
+        # read-only, never caches). An expired or revoked token must be
+        # NAMED in Settings, not discovered via a mystery 401 later.
+        try:
+            return 200, github.token_health(_STORE.load())
+        except Exception as e:  # noqa: BLE001 — the card must still render
+            return 200, {"present": False, "state": "error",
+                         "detail": "token health check failed: %s" % e,
+                         "scopes": []}
 
     # --- provider models (read-only /v1/models passthrough) -----------------
     if p == "/models" and m == "GET":
@@ -741,6 +774,7 @@ def _route(method, path, body=None):
 
         def mut(d):
             d.pop("oauth", None)
+            _stamp_token_meta(d, "web-callback")
         _STORE.save(mut)
         return 200, {"ok": True, "token_file": tpath}
 
