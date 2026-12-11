@@ -2446,18 +2446,56 @@ function drawer(title, makeBody) {
   return det;
 }
 
-/** Issue Radar: registry facts, crews, and the one-click register —
- *  "hey it's in issue radar now, easy peasy". The card folds away: the
- *  summary keeps the title + status chip visible when collapsed, the fold
- *  is a native <details> (no re-render, no refetch), and the fold state
- *  persists in localStorage — same pattern as the foreman panel. */
+/** The crew shell route of the Issue Radar app (same app name the
+ *  backend uses to find its registry under $KIROCREW_HOME/apps). */
+const RADAR_APP_ROUTE = "/apps/issue-radar";
+
+/** Jump to the Issue Radar app inside the crew shell. This UI runs
+ *  inside the shell SPA, which routes /apps/:name — so a pushState
+ *  plus a popstate ask the shell's router to move WITHOUT a reload.
+ *  A hidden probe inside our own tree tells us whether the router
+ *  actually moved (our tree is what unmounts when it does); if it
+ *  hasn't after a beat, force the change with a full location load —
+ *  the SPA boots into any route. Outside the shell (dev.html) there
+ *  is no router to ask, so say so instead of navigating somewhere
+ *  dead. */
+function showInRadar() {
+  if (!window.location.pathname.startsWith("/apps/")) {
+    banner("Issue Radar opens inside Kiro Crew — press this button "
+      + "from the app running in the crew shell (this page is "
+      + "standalone)");
+    return;
+  }
+  const probe = document.createElement("span");
+  probe.hidden = true;
+  (root || document.body).appendChild(probe);
+  try {
+    window.history.pushState(null, "", RADAR_APP_ROUTE);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: null }));
+  } catch (e) { /* the probe check below is the safety net */ }
+  setTimeout(() => {
+    // router moved -> our tree, probe and all, is gone: nothing to do.
+    // still attached -> the router ignored the popstate; load it hard.
+    if (document.documentElement.contains(probe)) {
+      window.location.assign(RADAR_APP_ROUTE);
+    }
+  }, 800);
+}
+
+/** Issue Radar: registry facts, crews, the one-click register — and
+ *  once connected, the jump into the app itself ("show it in Issue
+ *  Radar", not another re-verify: the Open & verify card owns that).
+ *  The card folds away: the summary keeps the title + status chip
+ *  visible when collapsed, the fold is a native <details> (no
+ *  re-render, no refetch), and the fold state persists in localStorage
+ *  — same pattern as the foreman panel. */
 function radarCard(pid, c) {
   const r = c.radar || {};
   const crews = r.crews || [];
   const repo = (c.project || {}).repo || {};
   const regBtn = h("button", {},
-    r.connected ? "Re-verify in Issue Radar" : "Register with Issue Radar");
-  regBtn.onclick = async () => {
+    r.connected ? "Show in Issue Radar" : "Register with Issue Radar");
+  regBtn.onclick = r.connected ? showInRadar : async () => {
     regBtn.disabled = true;
     try {
       const out = await api(`/projects/${pid}/radar/register`,
@@ -2521,11 +2559,15 @@ function radarCard(pid, c) {
       : emptyBox("no crews on "
           + ((repo.owner || "?") + "/" + (repo.repo || "?")) + " yet"),
     h("div", { class: "btnrow" }, regBtn),
-    h("span", { class: "hint" },
-      "one click: registers the repo in Issue Radar's config.json "
-      + "(additive, locked under its own lock — never touches other rows) "
-      + "and stands up one crew for it, so Issue Radar picks up issues on "
-      + "the crew's idle clock"));
+    r.connected
+      ? h("span", { class: "hint" },
+          "registered — the button jumps to Issue Radar in the crew "
+          + "shell; Re-verify (Open & verify card) re-checks this live")
+      : h("span", { class: "hint" },
+          "one click: registers the repo in Issue Radar's config.json "
+          + "(additive, locked under its own lock — never touches other rows) "
+          + "and stands up one crew for it, so Issue Radar picks up issues on "
+          + "the crew's idle clock"));
   det.ontoggle = () => {
     state.radarOpen = det.open;
     try {
