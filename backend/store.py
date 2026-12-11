@@ -13,7 +13,9 @@ DEFAULT_DOC = {
     "version": 1,
     "settings": {
         "github": {
-            "client_id": "",              # shipped default; BYO override
+            "client_id": "",              # required — both OAuth flows
+                                          # 400 without one; there is no
+                                          # shipped default
             "scope": "repo",
             "token_file": "github-token", # 0600 under the app data dir
             "default_owner": "",          # fallback owner for new projects

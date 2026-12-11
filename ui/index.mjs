@@ -3513,8 +3513,10 @@ function settingsTab() {
 
   const gh = h("div", { class: "card" },
     h("h3", {}, "GitHub"),
-    field("Client ID", "github.client_id", input("text", "BYO — register a GitHub OAuth App"),
-      "OAuth App client id (repo scope). Leave blank to use the shipped default."),
+    field("Client ID", "github.client_id", input("text", "register a GitHub OAuth App"),
+      "OAuth App client id (repo scope) — REQUIRED: both OAuth flows "
+      + "refuse without one. Register an app per the reminder below and "
+      + "paste its id here."),
     field("Scope", "github.scope", input("text")),
     tokStatus,
     authSlot,
