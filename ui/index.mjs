@@ -501,6 +501,10 @@ function style() {
     }
     .siwb tr.click { cursor: pointer; }
     .siwb tr.click:hover td { background: rgba(255,255,255,.03); }
+    /* a project row that is not fully set up (GitHub off, or radar/crew
+       missing) — the WHOLE row reads red, not just the chips */
+    .siwb tr.bad td { background: rgba(248,81,73,.08); }
+    .siwb tr.bad:hover td { background: rgba(248,81,73,.14); }
     .siwb .tblwrap { overflow-x: auto; }
     .siwb .hrow {
       display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
@@ -1078,10 +1082,12 @@ function stableProjectsCard() {
   },
     summary,
     h("p", { class: "muted" },
-      "Every registered project, one row each. Tick the ones to retire and "
-      + "deregister them: the project leaves the workbench registry and "
-      + "Issue Radar, and its crews are retired (records kept on disk, "
-      + "hidden from the crew list). Local folders are never touched."),
+      "Every registered project, one row each. A row goes red when the "
+      + "GitHub side isn't set up, or Issue Radar is off / has no crew. "
+      + "Tick the ones to retire and deregister them: the project leaves "
+      + "the workbench registry and Issue Radar, and its crews are retired "
+      + "(records kept on disk, hidden from the crew list). Local folders "
+      + "are never touched."),
     body);
   det.ontoggle = () => {
     state.stableProjectsOpen = det.open;
@@ -1118,13 +1124,31 @@ function stableProjectsList(ps, sel) {
       onclick: (e) => e.stopPropagation(),
       onchange: () => { sel[p.id] = cb.checked; refresh(); },
     });
-    const enabled = p.steps.filter((s) => s.enabled !== false);
-    const done = enabled.filter((s) => s.status === "done").length;
+    // GitHub status: the git-baseline step is the source of truth — done
+    // means the clone is wired to a real GitHub origin. Reported like the
+    // radar chip (on/off), never a bare count.
+    const gh = (p.steps || []).find((s) => s.id === "git-baseline");
+    const ghOk = !!gh && gh.status === "done";
+    const ghText = ghOk ? "github on"
+      : gh && gh.status === "failed" ? "github failed" : "github off";
+    // Radar status: registered AND a crew allocated — a radar row without
+    // a crew watches nothing, so it counts as not set up.
+    const radar = p.radar || {};
+    const crew = (radar.crew || "").trim();
+    const radarOk = !!radar.registered && !!crew;
+    const radarText = !radar.registered ? "radar off"
+      : !crew ? "no crew" : "radar on";
+    // the whole row goes red when either side is not set up
+    const bad = !ghOk || !radarOk;
     const repo = [p.repo.owner, p.repo.repo].filter(Boolean).join("/") || "—";
     return h("tr", {
-      class: "click",
+      class: "click" + (bad ? " bad" : ""),
       tabindex: "0",
-      title: "open " + p.name + "'s overview",
+      title: bad
+        ? "open " + p.name + "'s overview — not fully set up ("
+          + [!ghOk ? ghText : null, !radarOk ? radarText : null]
+            .filter(Boolean).join(", ") + ")"
+        : "open " + p.name + "'s overview",
       onclick: () => openStableProject(p.id),
       onkeydown: (e) => {
         if (e.target !== e.currentTarget) return;
@@ -1137,12 +1161,15 @@ function stableProjectsList(ps, sel) {
       h("td", { class: "muted" }, p.category || "—"),
       h("td", {}, repo),
       h("td", {}, h("span",
-        { class: "chip " + (p.radar.registered ? "green" : "dim") },
-        p.radar.registered ? "radar on" : "radar off")),
+        { class: "chip " + (radarOk ? "green" : "red"),
+          title: radar.registered
+            ? (crew ? "Issue Radar crew: " + crew : "registered in Issue Radar, no crew allocated")
+            : "not registered in Issue Radar" },
+        radarText)),
       h("td", {}, h("span",
-        { class: "chip " + (enabled.length && done === enabled.length
-            ? "green" : done ? "amber" : "dim") },
-        done + "/" + enabled.length)));
+        { class: "chip " + (ghOk ? "green" : "red"),
+          title: gh && gh.note ? gh.note : (ghOk ? "git origin remote on GitHub" : "git-baseline not done — GitHub side not set up") },
+        ghText)));
   };
   const allBtn = h("button", { class: "ghost", type: "button" }, "select all");
   allBtn.onclick = () => { for (const p of ps) sel[p.id] = true; refresh(); };
@@ -1205,7 +1232,7 @@ function stableProjectsList(ps, sel) {
           h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "name"),
           h("th", { scope: "col" }, "id"), h("th", { scope: "col" }, "category"),
           h("th", { scope: "col" }, "repo"), h("th", { scope: "col" }, "radar"),
-          h("th", { scope: "col" }, "setup")),
+          h("th", { scope: "col" }, "github")),
         ps.map(row))));
 }
 
