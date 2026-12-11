@@ -152,3 +152,103 @@ def github_repo_state(doc, owner, name):
         return "unknown", "github returned HTTP %s" % e.code
     except Exception as e:  # noqa: BLE001 — surface, never silent
         return "unknown", str(e)
+
+
+def current_token(doc):
+    """The stored GitHub token (or None). Exposed so callers can scrub it
+    out of command output that might echo a credential-bearing URL — no
+    route ever returns the token itself."""
+    return _token(doc)
+
+
+def _gh_get(url, token, timeout=30):
+    """GET a GitHub API URL with the stored token; parsed JSON, or a
+    RuntimeError (the route maps it to 502)."""
+    req = urllib.request.Request(url, headers={
+        "Authorization": "token " + token,
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "si-crewapp-workbench"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise RuntimeError("github rejected the stored token (HTTP %s) "
+                               "— re-authorize in Settings → GitHub" % e.code)
+        raise RuntimeError("github api failed: HTTP %s" % e.code)
+    except Exception as e:  # noqa: BLE001 — surface, never silent
+        raise RuntimeError("github api failed: %s" % e)
+
+
+def list_repos(store, q=None):
+    """The repos the authenticated token can see — own, organisation and
+    collaborator repos (GET /user/repos, pushed-first, up to 3 pages).
+    ``q`` narrows the list by case-insensitive substring on name / owner
+    / description. Each entry carries the facts the clone-import wizard
+    shows, plus ``registered``: whether owner/repo is already in the
+    workbench project registry. No token -> ValueError (the route turns
+    it into a 400 with the authorize hint); API failures -> RuntimeError
+    (route maps to 502). Read-only."""
+    doc = store.load()
+    token = _token(doc)
+    if not token:
+        raise ValueError("no github token — Settings → GitHub: run "
+                         "'Authorize GitHub' (OAuth) or paste one into "
+                         "'Install token' (the Token file field is the "
+                         "file's NAME, not the token)")
+    raw = []
+    for page in (1, 2, 3):
+        batch = _gh_get(
+            "https://api.github.com/user/repos?per_page=100&page=%d"
+            "&affiliation=owner,collaborator,organization_member"
+            "&sort=pushed" % page, token)
+        if isinstance(batch, list):
+            raw.extend(batch)
+        if not isinstance(batch, list) or len(batch) < 100:
+            break
+    registered = set()
+    for p in (doc.get("projects") or {}).values():
+        repo = p.get("repo") or {}
+        o = (repo.get("owner") or "").strip()
+        n = (repo.get("repo") or "").strip()
+        if o and n:
+            registered.add((o.lower(), n.lower()))
+    ql = (q or "").strip().lower()
+    out = []
+    for r in raw:
+        owner = ((r.get("owner") or {}).get("login") or "").strip()
+        name = (r.get("name") or "").strip()
+        if not owner or not name:
+            continue
+        desc = (r.get("description") or "").strip()
+        if ql and ql not in name.lower() and ql not in owner.lower() \
+                and ql not in desc.lower():
+            continue
+        out.append({
+            "owner": owner,
+            "name": name,
+            "private": bool(r.get("private")),
+            "fork": bool(r.get("fork")),
+            "archived": bool(r.get("archived")),
+            "description": desc,
+            "default_branch": (r.get("default_branch") or "").strip(),
+            "html_url": (r.get("html_url") or "").strip(),
+            "pushed_at": (r.get("pushed_at") or "").strip(),
+            "language": (r.get("language") or "").strip(),
+            "registered": (owner.lower(), name.lower()) in registered,
+        })
+    return out
+
+
+def clone_urls(doc, owner, repo):
+    """(auth_url, clean_url) for cloning ``owner/repo``. auth_url embeds
+    the stored token (x-access-token basic auth) so PRIVATE repos clone
+    too; the caller must reset origin to clean_url straight after the
+    clone, so no credential persists in .git/config. Without a token
+    both are the plain HTTPS URL — public repos still clone."""
+    clean = "https://github.com/%s/%s.git" % (owner, repo)
+    token = _token(doc)
+    if not token:
+        return clean, clean
+    return ("https://x-access-token:%s@github.com/%s/%s.git"
+            % (token, owner, repo)), clean

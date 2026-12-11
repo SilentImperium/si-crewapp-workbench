@@ -182,6 +182,18 @@ def _route(method, path, body=None):
         except RuntimeError as e:
             return 502, {"error": str(e)}
 
+    # --- github repo discovery for the clone importer (read-only) ------------
+    # GET /github/repos?q=<filter> -> the repos the token can see, each
+    # flagged `registered` when owner/repo is already a workbench project.
+    if p == "/github/repos" and m == "GET":
+        try:
+            return 200, {"repos": github.list_repos(
+                _STORE, (q.get("q") or [""])[0])}
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        except RuntimeError as e:
+            return 502, {"error": str(e)}
+
     # --- github token file: status + manual install ---------------------------
     # The token lives in a FILE under the app data dir (the device flow
     # writes it there). The file's NAME is an internal detail (settings
@@ -300,6 +312,11 @@ def _route(method, path, body=None):
     if p == "/projects/bulk-import" and m == "POST":
         try:
             return 200, projects.bulk_import(_STORE, _DATA_DIR, body or {})
+        except ValueError as e:
+            return 400, {"error": str(e)}
+    if p == "/projects/clone-import" and m == "POST":
+        try:
+            return 200, projects.clone_import(_STORE, _DATA_DIR, body or {})
         except ValueError as e:
             return 400, {"error": str(e)}
     if p.startswith("/projects/") and p.endswith("/state"):

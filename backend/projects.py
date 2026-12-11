@@ -796,6 +796,143 @@ def bulk_import(store, data_dir, spec):
     return {"folder": folder, "category": category, "results": results}
 
 
+def _scrub_token(text, doc):
+    """Redact the stored GitHub token from git output that might echo a
+    credential-bearing URL back at us (clone failures can)."""
+    tok = github.current_token(doc)
+    if tok:
+        text = text.replace(tok, "***")
+    return text
+
+
+def _clone_slug_ok(s):
+    """Is this owner/repo name safe to use as a folder name?"""
+    return (bool(s) and ".." not in s
+            and not any(c in s for c in "/\\:*?\"<>|"))
+
+
+def clone_import(store, data_dir, spec):
+    """The hands of the clone wizard: clone each chosen GitHub repo under
+    ``dest``, then run the ordinary bulk-import pipeline on the fresh
+    checkout (project registry + Issue Radar + crew — bulk_import reads
+    owner/repo straight off the new origin, so the registration is the
+    real one, never a derived guess).
+
+    ``spec``: ``{dest, repos: [{owner, repo}]}``.
+    Idempotent: ``dest/<repo>`` that is already a git checkout is REUSED
+    (never re-cloned, never pulled, never touched); anything else that
+    already exists at that path is refused, never removed. The stored
+    token (when there is one) is used only for the clone itself — origin
+    is reset to the clean URL immediately after, so no credential
+    persists in .git/config, and any git output that might echo it is
+    scrubbed before it reaches the report. Returns
+    ``{dest, results: [{owner, repo, name, path, clone, status, ...}]}``
+    where ``clone`` is "cloned" | "reused" | null."""
+    dest = (spec.get("dest") or "").strip()
+    if not dest:
+        raise ValueError("dest required — where should the clones land?")
+    dest_abs = os.path.abspath(os.path.expanduser(dest))
+    repos = spec.get("repos") or []
+    if not repos:
+        raise ValueError("no repos selected")
+    doc = store.load()
+    try:
+        os.makedirs(dest_abs, exist_ok=True)
+    except OSError as e:
+        raise ValueError("cannot create %s: %s" % (dest_abs, e))
+    results = []
+    seen = set()
+    for r in repos:
+        owner = (r.get("owner") or "").strip()
+        repo = (r.get("repo") or "").strip()
+        if not _clone_slug_ok(owner) or not _clone_slug_ok(repo):
+            results.append({"owner": owner, "repo": repo,
+                            "name": repo or "?", "path": "",
+                            "status": "failed",
+                            "note": "owner/repo is not usable as a folder "
+                                    "name"})
+            continue
+        key = (owner.lower(), repo.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        target = os.path.join(dest_abs, repo)
+        row = {"owner": owner, "repo": repo, "name": repo, "path": target}
+
+        # 1) get a checkout: reuse an existing one, clone a new one,
+        #    refuse anything else that lives at that path
+        clone = note = None
+        if os.path.isdir(os.path.join(target, ".git")):
+            clone = "reused"
+            note = "already cloned — reusing the existing checkout"
+        elif os.path.exists(target):
+            row.update({"status": "failed",
+                        "note": "%s exists and is not a git checkout — "
+                                "refusing to touch it" % target})
+            results.append(row)
+            continue
+        else:
+            auth_url, clean_url = github.clone_urls(doc, owner, repo)
+            env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+            try:
+                cr = subprocess.run(["git", "clone", auth_url, target],
+                                    env=env, capture_output=True,
+                                    text=True, timeout=600)
+            except subprocess.TimeoutExpired:
+                row.update({"status": "failed",
+                            "note": "git clone timed out (10 min)"})
+                results.append(row)
+                continue
+            except OSError as e:
+                row.update({"status": "failed", "note": str(e)})
+                results.append(row)
+                continue
+            if cr.returncode != 0:
+                # git usually removes its own failed clone dir; sweep a
+                # leftover empty one so a retry starts clean
+                try:
+                    if os.path.isdir(target) and not os.listdir(target):
+                        os.rmdir(target)
+                except OSError:
+                    pass
+                row.update({"status": "failed",
+                            "note": "clone failed: %s" % _scrub_token(
+                                (cr.stderr or cr.stdout or "").strip()[:300],
+                                doc)})
+                results.append(row)
+                continue
+            # origin is reset to the clean URL so the token that made the
+            # clone possible never persists in .git/config
+            try:
+                subprocess.run(["git", "remote", "set-url", "origin",
+                                clean_url], cwd=target, env=env,
+                               capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # best-effort; the report below still tells the truth
+            clone = "cloned"
+            note = "cloned from github.com/%s/%s" % (owner, repo)
+        row["clone"] = clone
+        row["note"] = note
+
+        # 2) the ordinary pipeline: registry + Issue Radar + crew
+        try:
+            rep = bulk_import(store, data_dir, {
+                "folder": dest_abs,
+                "items": [{"path": target, "name": repo, "owner": owner}],
+            })
+            b = (rep.get("results") or [{}])[0]
+            for k in ("pid", "category", "already", "radar", "radar_error",
+                      "crew", "crew_error", "status", "note"):
+                if b.get(k) is not None:
+                    row[k] = b[k]
+            row.setdefault("status", "imported")
+        except (ValueError, KeyError) as e:
+            row["status"] = "failed"
+            row["note"] = str(e)
+        results.append(row)
+    return {"dest": dest_abs, "results": results}
+
+
 def _plan_steps(report, radar_connected=False):
     out = []
     for sid, nm in CODE_REPO_STEPS:

@@ -14,6 +14,8 @@ let savedRadarOpen = true; // the Issue Radar box starts open until folded away
 try { savedRadarOpen = localStorage.getItem("siwb-radar-open") !== "0"; } catch {}
 let savedWizOpen = true; // the Stable importer card starts open until folded away
 try { savedWizOpen = localStorage.getItem("siwb-wiz-open") !== "0"; } catch {}
+let savedCloneOpen = true; // the GitHub clone importer card starts open until folded away
+try { savedCloneOpen = localStorage.getItem("siwb-clone-open") !== "0"; } catch {}
 let savedResultsOpen = true; // the import-results card starts open until folded away
 try { savedResultsOpen = localStorage.getItem("siwb-results-open") !== "0"; } catch {}
 let savedStableProjectsOpen = true; // the Stable projects list starts open until folded away
@@ -38,6 +40,7 @@ const state = {
   tab: "stable", experimental: false,
   expSub: "projects",           // experimental sub-tab: "projects" | "library"
   wiz: null,                     // the stable importer wizard's state
+  cwiz: null,                    // the GitHub clone importer wizard's state
   project: null,                 // experimental console: open project id
   stableProject: null,           // stable channel: open project id (the
                                  // stable project view — not the console)
@@ -51,6 +54,7 @@ const state = {
   foremanOpen: savedForemanOpen, // docked side panel — persisted in localStorage
   radarOpen: savedRadarOpen,   // Issue Radar box fold state — persisted in localStorage
   wizOpen: savedWizOpen,       // Stable importer card fold state — persisted in localStorage
+  cloneOpen: savedCloneOpen,   // GitHub clone importer card fold state — persisted in localStorage
   resultsOpen: savedResultsOpen, // import-results card fold state — persisted in localStorage
   stableProjectsOpen: savedStableProjectsOpen, // Stable projects list fold state — persisted in localStorage
   stableSel: {},                // Stable projects list: pid -> ticked for deregistration
@@ -1046,7 +1050,8 @@ function stableTab() {
     };
   }
 
-  return h("div", {}, wizDet, resultsDet, stableProjectsCard());
+  return h("div", {}, wizDet, cloneImporterCard(), resultsDet,
+    stableProjectsCard());
 }
 
 // --- STABLE: the registered-projects list (deregistration lives here) --------
@@ -1492,6 +1497,248 @@ function resultsTable(wiz) {
           r.note
           || (r.github_repo && !r.github_repo.ok ? r.github_repo.note : "")
           || r.radar_error || r.crew_error || "")))));
+}
+
+// --- STABLE: the GitHub clone importer (wizard) -------------------------------
+// The sibling of the folder importer above. Discovers the repos the stored
+// GitHub token can see (GET /github/repos), the user ticks the ones to
+// bring local and picks where they land, and one button clones each repo
+// and runs the ORDINARY import pipeline on the fresh checkout — registry,
+// Issue Radar, crew — so owner/repo come from the real git origin, never
+// a derived guess. The token is used for the clone itself only: origin is
+// reset to the clean URL straight after, so no credential persists in
+// .git/config, and git output that might echo it is scrubbed.
+function cloneWizState() {
+  if (!state.cwiz) state.cwiz = {
+    dest: "", q: "", repos: null, sel: {},
+    searching: false, cloning: false, results: null, err: null,
+  };
+  return state.cwiz;
+}
+
+const cwKey = (rp) => rp.owner + "/" + rp.name;
+
+async function doFindRepos(qInput) {
+  const cw = cloneWizState();
+  cw.q = (qInput.value || "").trim();
+  cw.searching = true; cw.err = null;
+  render();
+  try {
+    const r = await api("/github/repos?q=" + encodeURIComponent(cw.q));
+    cw.repos = r.repos || [];
+    // default tick: everything not registered yet — the folder wizard's
+    // "select what isn't imported" rule, repo edition. Registered repos
+    // stay unticked but can be ticked individually: re-pointing a project
+    // at a fresh clone is legitimate, and the import is idempotent.
+    cw.sel = {};
+    for (const rp of cw.repos) cw.sel[cwKey(rp)] = !rp.registered;
+  } catch (e) { cw.repos = null; cw.err = e.message; }
+  cw.searching = false;
+  // render() first, then banner() — render replaces root's children and
+  // would wipe a banner shown before it
+  render();
+  if (cw.err) banner(cw.err);
+}
+
+async function doCloneImport() {
+  const cw = cloneWizState();
+  const dest = (cw.dest || "").trim();
+  if (!dest) { banner("enter where the clones should land first"); return; }
+  cw.dest = dest;
+  const repos = (cw.repos || []).filter((rp) => cw.sel[cwKey(rp)]);
+  if (!repos.length) { banner("select at least one repo"); return; }
+  cw.cloning = true; cw.err = null;
+  render();
+  let ok = null;
+  try {
+    const r = await api("/projects/clone-import", {
+      method: "POST",
+      body: {
+        dest,
+        repos: repos.map((rp) => ({ owner: rp.owner, repo: rp.name })),
+      },
+    });
+    cw.results = r;
+    const n = (r.results || [])
+      .filter((x) => x.status === "imported").length;
+    ok = "imported " + n + " repo" + (n === 1 ? "" : "s")
+      + " — cloned, registered, in Issue Radar, crew stood up";
+  } catch (e) { ok = null; cw.err = e.message; }
+  cw.cloning = false;
+  // render() first, then banner() — render replaces root's children and
+  // would wipe a banner shown before it
+  render();
+  if (ok) banner(ok, "ok");
+  else if (cw.err) banner(cw.err);
+}
+
+function cloneRepoTable(cw) {
+  const repos = cw.repos || [];
+  if (!repos.length) {
+    return h("p", { class: "muted" },
+      cw.q ? "no repos match \"" + cw.q + "\""
+        : "no repos visible to the stored token");
+  }
+  const row = (rp) => {
+    const k = cwKey(rp);
+    const cb = h("input", {
+      type: "checkbox", "aria-label": "clone " + k,
+      checked: cw.sel[k] ? "" : null,
+      // refresh is declared further down — the handler only runs after
+      // cloneRepoTable has finished building, so the binding is live
+      onchange: () => { cw.sel[k] = cb.checked; refresh(); },
+    });
+    return h("tr", {},
+      h("td", {}, cb),
+      h("td", {}, k),
+      h("td", { class: "muted" }, rp.description || "—"),
+      h("td", {}, rp.language
+        ? h("span", { class: "chip dim" }, rp.language) : "—"),
+      h("td", { class: "muted" }, shortTs(rp.pushed_at)),
+      h("td", {},
+        rp.registered
+          ? h("span", { class: "chip green" }, "registered") : null,
+        rp.private ? h("span", { class: "chip amber" }, "private") : null,
+        rp.fork ? h("span", { class: "chip dim" }, "fork") : null,
+        rp.archived ? h("span", { class: "chip dim" }, "archived") : null));
+  };
+  const allBtn = h("button", { class: "ghost", type: "button" }, "select all");
+  allBtn.onclick = () => {
+    for (const rp of repos) if (!rp.registered) cw.sel[cwKey(rp)] = true;
+    refresh();
+  };
+  const noneBtn = h("button", { class: "ghost", type: "button" }, "select none");
+  noneBtn.onclick = () => {
+    for (const rp of repos) cw.sel[cwKey(rp)] = false;
+    refresh();
+  };
+  const countEl = h("span", { class: "muted" }, "");
+  const cloneBtn = h("button", {
+    type: "button", disabled: cw.cloning ? "" : null,
+  }, "");
+  cloneBtn.onclick = doCloneImport;
+  // local refresh: selection is per-row state — the count and the button
+  // label track cw.sel live (the scanResults pattern)
+  const refresh = () => {
+    const n = repos.filter((rp) => cw.sel[cwKey(rp)]).length;
+    countEl.textContent = repos.length + " repos · " + n + " selected";
+    cloneBtn.textContent = cw.cloning
+      ? "cloning…" : "Clone & import " + n + " selected";
+  };
+  refresh();
+
+  return h("div", {},
+    h("div", { class: "btnrow", style: "margin:6px 0" }, allBtn, noneBtn,
+      countEl),
+    h("div", { class: "tblwrap" },
+      h("table", {},
+        h("tr", {},
+          h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "repo"),
+          h("th", { scope: "col" }, "description"),
+          h("th", { scope: "col" }, "lang"),
+          h("th", { scope: "col" }, "pushed"),
+          h("th", { scope: "col" }, "flags")),
+        repos.map(row))),
+    h("div", { class: "inlineform", style: "margin:10px 0 0" }, cloneBtn),
+    h("p", { class: "hint" },
+      "the destination folder is created if missing; each repo lands "
+      + "inside it as its own subfolder. An existing checkout at that "
+      + "path is reused, never re-cloned or touched. Clones register as "
+      + "projects, join Issue Radar, and get their own crew; owner/repo "
+      + "come from the real git origin, never a guess."));
+}
+
+function cloneResultsTable(cw) {
+  const rows = cw.results.results || [];
+  const chip = (kind, text) => h("span", { class: "chip " + kind }, text);
+  const nImp = rows.filter((r) => r.status === "imported").length;
+  const nFail = rows.filter((r) => r.status === "failed").length;
+  return h("div", { style: "margin-top:10px" },
+    h("div", { class: "btnrow" },
+      h("strong", {}, "Clone results"),
+      h("span", { class: "muted" }, cw.results.dest),
+      nImp ? chip("green", nImp + " imported") : null,
+      nFail ? chip("red", nFail + " failed") : null),
+    h("div", { class: "tblwrap" },
+      h("table", {},
+        h("tr", {},
+          h("th", { scope: "col" }, "repo"),
+          h("th", { scope: "col" }, "clone"),
+          h("th", { scope: "col" }, "status"),
+          h("th", { scope: "col" }, "issue radar"),
+          h("th", { scope: "col" }, "crew"),
+          h("th", { scope: "col" }, "note")),
+        rows.map((r) => h("tr", {},
+          h("td", {}, r.owner + "/" + r.repo),
+          h("td", {}, r.clone
+            ? chip(r.clone === "cloned" ? "green" : "amber", r.clone)
+            : "—"),
+          h("td", {}, chip(
+            r.status === "imported" ? "green"
+              : r.status === "skipped" ? "amber" : "red",
+            r.status)),
+          h("td", {}, r.radar
+            ? chip("green", "registered · " + (r.radar.action || "ok"))
+            : r.radar_error ? chip("red", "error") : "—"),
+          h("td", {}, r.crew
+            ? chip("green", r.crew.name || "crew")
+            : r.crew_error ? chip("red", "error") : "—"),
+          h("td", { class: "muted" },
+            r.note || r.radar_error || r.crew_error || ""))))));
+}
+
+function cloneImporterCard() {
+  const cw = cloneWizState();
+  const destInput = h("input", {
+    type: "text", class: "wizpath",
+    placeholder: "C:\\path\\to\\clones-folder",
+    value: cw.dest, "aria-label": "clone destination folder",
+    oninput: (e) => { cw.dest = e.target.value; },
+    onkeydown: (e) => { if (e.key === "Enter") doFindRepos(qInput); },
+  });
+  const qInput = h("input", {
+    type: "text", placeholder: "filter: name, owner or description…",
+    value: cw.q, "aria-label": "repo filter",
+    onkeydown: (e) => { if (e.key === "Enter") doFindRepos(qInput); },
+  });
+  const findBtn = h("button", {
+    type: "button", disabled: cw.searching ? "" : null,
+  }, cw.searching ? "searching…" : "Find repos");
+  findBtn.onclick = () => doFindRepos(qInput);
+
+  const body = h("div", {});
+  if (cw.repos) body.replaceChildren(cloneRepoTable(cw));
+  else if (cw.err) body.replaceChildren(errBox(cw.err));
+
+  const kids = [
+    h("summary", {},
+      h("span", { class: "tri" }),
+      "GitHub Clone Importer",
+      cw.repos ? h("span", { class: "chip dim" },
+        cw.repos.length + " repos found") : null),
+    h("p", { class: "muted" },
+      "Discover the repos your GitHub token can see, tick the ones to "
+      + "bring local, and one button clones them into the destination "
+      + "folder and runs the full import: project registry, Issue Radar, "
+      + "and a crew per repo."),
+    h("div", { class: "inlineform", style: "margin:8px 0" },
+      h("label", { class: "f" }, "Clone into ", destInput),
+      qInput, findBtn),
+    body,
+  ];
+  if (cw.results) kids.push(cloneResultsTable(cw));
+
+  const det = h("details", {
+    class: "card foldcard",
+    open: state.cloneOpen ? "" : null,
+  }, ...kids);
+  det.ontoggle = () => {
+    state.cloneOpen = det.open;
+    try {
+      localStorage.setItem("siwb-clone-open", det.open ? "1" : "0");
+    } catch {}
+  };
+  return det;
 }
 
 function projectsTab() {
