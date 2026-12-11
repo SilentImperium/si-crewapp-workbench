@@ -462,6 +462,13 @@ function style() {
     .siwb .pidmono { color: var(--muted); font-size: 11px; font-family: var(--mono); }
     .siwb .pnote { color: var(--muted); font-size: 12px; margin-top: 3px; }
     .siwb .pacts { margin: 0 0 0 auto; align-self: center; }
+    .siwb .pfacts {
+      margin: 5px 0 2px 20px; padding: 2px 0 2px 10px;
+      border-left: 2px solid var(--line2); min-width: 0;
+    }
+    .siwb .pfacts .kv { font-size: 12px; padding: 1.5px 0; }
+    .siwb .pfacts .kv .k { min-width: 72px; }
+    .siwb .pfacts.err { color: var(--bad); font-size: 12px; }
 
     /* --- project console (WS3): sticky header, dense grid, drawers ------- */
     .siwb .chead {
@@ -1109,13 +1116,19 @@ function openStableProject(id) {
 function stableProjectView(pid) {
   const box = h("div", {}, loading("project"));
   Promise.all([
-    api("/projects/" + pid),
+    // the console fetch carries the record AND the repo & git detection
+    // (c.detect) the dashboard injects under each step; /setup rides
+    // alongside for the NAMED steps (the console's own steps carry ids
+    // only) — the same pairing the Experimental console uses.
+    api("/projects/" + pid + "/console"),
     api("/projects/" + pid + "/setup").catch(() => null),
   ])
-    .then(([proj, steps]) => {
-      // named steps where the pipeline knows them; the stored record's
-      // steps as the fallback (same shape, ids + names + statuses)
-      const named = (steps && steps.length) ? steps : (proj.steps || []);
+    .then(([c, steps]) => {
+      const proj = c.project || {};
+      // named steps where the pipeline knows them; the console's
+      // live-verified steps as the fallback
+      const named = (steps && steps.length)
+        ? steps : ((c.state || {}).steps || []);
       const reg = (proj.radar || {}).registered;
       box.replaceChildren(
         h("div", { class: "chead" },
@@ -1129,7 +1142,7 @@ function stableProjectView(pid) {
               reg ? "radar on" : "radar off"),
             h("span", { class: "pid" }, pid))),
         h("div", { class: "cgrid" },
-          healthDashboard(named, pid)));
+          healthDashboard(named, pid, c)));
     })
     .catch((e) => box.replaceChildren(errBox(e.message)));
   return box;
@@ -2046,10 +2059,13 @@ function intelCard(c) {
  * tight; anything less -> open, so whatever needs attention greets you.
  * Toggling is pure DOM (native <details>), like the other fold cards; the
  * next re-render (after a run check etc.) recomputes the default from the
- * fresh states. The Experimental console keeps its own plain Setup
- * pipeline card — left there deliberately, to be built out incrementally.
+ * fresh states. Its stepper is the shared pipelineView in dashboard mode:
+ * per-step Validate labels (no disable toggle) and the repo & git facts
+ * injected as indented rows under each step (see stepFacts). The
+ * Experimental console keeps its own plain Setup pipeline card — left
+ * there deliberately, to be built out incrementally.
  */
-function healthDashboard(steps, pid) {
+function healthDashboard(steps, pid, c) {
   const all = steps || [];
   const enabled = all.filter((s) => s.enabled !== false);
   const done = enabled.filter((s) => s.status === "done").length;
@@ -2073,19 +2089,89 @@ function healthDashboard(steps, pid) {
             skipped + " skipped")
         : null),
     h("p", { class: "muted" },
-      "Run checks individually or in order; steps can be toggled "
-      + "off to skip them (idempotent — safe to re-run). "
-      + "git-baseline's status is verified live against GitHub, "
-      + "not remembered."),
-    pipelineView(all, pid));
+      "Validate a step on demand — idempotent, safe to re-run. The "
+      + "indented rows carry the repo & git facts exactly as the folder "
+      + "on disk reports them; git-baseline's status is verified live "
+      + "against GitHub, not remembered."),
+    pipelineView(all, pid, {
+      labels: {
+        "git-baseline": "Validate GitHub Setup",
+        "radar-onboard": "Validate Radar Setup",
+      },
+      hideDisable: true,
+      facts: (s) => stepFacts(s, c),
+    }));
+}
+
+/**
+ * The indented facts row under a stepper step: the repo & git detection —
+ * the same read-only facts the Experimental console's Repo & git card
+ * reports — tucked under the step it informs, so the dashboard shows the
+ * folder's current state without a separate section. The radar step gets
+ * the record's crew + registration facts instead.
+ */
+function stepFacts(s, c) {
+  const kv = (k, ...vs) => h("div", { class: "kv" },
+    h("span", { class: "k" }, k),
+    h("span", { class: "v" }, ...vs));
+  if (s.id === "git-baseline") {
+    const d = c && c.detect;
+    if (!d) {
+      return h("div", { class: "pfacts" },
+        h("span", { class: "muted" },
+          "no project folder set — nothing on disk to validate"));
+    }
+    if (d.error) return h("div", { class: "pfacts err" }, d.error);
+    const remotes = Object.entries(d.remotes || {});
+    return h("div", { class: "pfacts" },
+      kv("folder", h("code", {}, d.path)),
+      kv("git",
+        d.is_git
+          ? h("span", { class: "chip green" }, "repo")
+          : h("span", { class: "chip amber" }, "not git"),
+        d.baseline ? h("span", { class: "pidmono" }, " " + d.baseline)
+                   : null),
+      kv("github",
+        d.github_remote
+          ? h("code", {}, d.github_remote)
+          : h("span", { class: "muted" }, "no origin remote")),
+      kv("remotes", remotes.length
+        ? remotes.map(([name, url]) => h("span", {
+            class: "pidmono", style: "display: block",
+          }, name + " → " + url))
+        : h("span", { class: "muted" }, "none")),
+      kv("marker",
+        d.marker
+          ? h("span", { class: "chip green" }, "workbench marker")
+          : h("span", { class: "chip dim" }, "none")),
+      kv("harnesses",
+        Object.entries(d.harnesses || {}).map(([name, on]) =>
+          h("span", { class: "chip " + (on ? "green" : "dim") }, name))));
+  }
+  if (s.id === "radar-onboard") {
+    const r = ((c && c.project) || {}).radar || {};
+    return h("div", { class: "pfacts" },
+      kv("crew", r.crew ? h("span", {}, r.crew)
+                        : h("span", { class: "muted" }, "none set")),
+      kv("radar",
+        r.registered
+          ? h("span", { class: "chip green" }, "on")
+          : h("span", { class: "chip amber" }, "off")));
+  }
+  return null;
 }
 
 /**
  * The setup pipeline as a vertical stepper: status rail + dot per step,
  * name / id / status chip, note underneath, and — when `pid` is given —
  * run and disable actions on the right. Read-only when pid is null.
+ * `opts` (all optional) restyles it per caller WITHOUT touching the
+ * Experimental console's plain usage: { labels: {stepId: runButtonLabel},
+ * hideDisable, facts: step -> node } — the Stable health dashboard uses
+ * all three (per-step Validate labels, no disable toggle, and the repo &
+ * git facts injected as indented rows under each step).
  */
-function pipelineView(steps, pid) {
+function pipelineView(steps, pid, opts) {
   if (!steps || !steps.length) {
     return emptyBox("no setup steps yet — import the project to plan them");
   }
@@ -2139,11 +2225,15 @@ function pipelineView(steps, pid) {
             : h("span", { class: "chip dim",
                 title: "step toggled off — skipped, doesn't block setup" },
               "skipped")),
-        s.note ? h("div", { class: "pnote" }, s.note) : null),
+        s.note ? h("div", { class: "pnote" }, s.note) : null,
+        (opts && opts.facts) ? opts.facts(s) : null),
       pid ? h("div", { class: "pacts btnrow" },
-        h("button", { onclick: runStep(s) }, "run check"),
-        h("button", { class: "ghost", onclick: toggleStep(s, enabled) },
-          enabled ? "disable" : "enable")) : null);
+        h("button", { onclick: runStep(s) },
+          (opts && opts.labels && opts.labels[s.id]) || "run check"),
+        (opts && opts.hideDisable) ? null
+          : h("button", { class: "ghost",
+              onclick: toggleStep(s, enabled) },
+              enabled ? "disable" : "enable")) : null);
   }));
 }
 

@@ -43,7 +43,12 @@ an existing project is updated in place, never duplicated.
 Beneath the wizard, a collapsible **project list** shows every registered
 project as a compact checkbox table — click a row (or focus it and press
 Enter) to open that project's overview: a Stable-channel view of its own,
-led by the **Project Setup Health Check Dashboard**. Select one or more and
+led by the **Project Setup Health Check Dashboard** — a per-step stepper
+with **Validate GitHub Setup** / **Validate Radar Setup** buttons (no
+disable toggle here; the Experimental console keeps its own), and the
+repo & git facts (folder, git status, baseline, origin + remotes, marker,
+harnesses) injected as indented rows under the step they inform, read
+live from the folder on disk. Select one or more and
 hit **Deregister selected** for the polite exit: the repo's row is removed from
 Issue Radar's registry, its live crews are **retired** (the record is kept
 on disk, hidden from the crew list — mirroring Issue Radar's own
