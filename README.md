@@ -70,6 +70,17 @@ gated behind **two** switches: the `settings.experimental` master toggle
 toggle off the app has no Experimental tab at all and opens straight on
 Stable.
 
+**The workbench checks its own settings.** On boot — and again after a
+settings save, a GitHub authorize, or a deauthorise — it verifies the two
+things the app needs to run: GitHub OAuth (a Client ID in settings **and**
+an installed token; both OAuth flows refuse without one) and an LLM model
+selected in Settings → Workflow. Anything missing raises a persistent,
+non-dismissible banner under the topbar — *"App not set up: …"* — naming
+each gap and offering **Open Settings**; it is inserted by DOM surgery,
+never a re-render, so unsaved Settings edits survive, and it disappears
+the moment the checks are green. An unreachable backend is not treated as
+an unconfigured app: no banner.
+
 **Cards fold away** — on the Stable channel the importer card, the
 import-results card, and the project list, and in the project console the
 Issue Radar box: native `<details>` whose summary keeps the title and its

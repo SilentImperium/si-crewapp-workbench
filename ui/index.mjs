@@ -41,6 +41,9 @@ const state = {
   project: null,                 // experimental console: open project id
   stableProject: null,           // stable channel: open project id (the
                                  // stable project view — not the console)
+  setup: null,                   // app-setup facts (checkSetup): null =
+                                 // unchecked/unknown -> no banner; else
+                                 // {ghClientId, ghToken, llmModel, ok}
   libtab: "items",              // library sub-tab: "items" | "loadouts"
   projForm: null,            // null | "new" | "import" — form sub-view
   projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
@@ -99,6 +102,87 @@ function banner(msg, kind = "error") {
     }, "×"));
   (mainEl || root).prepend(el);
   setTimeout(() => el.remove(), 6000);
+}
+
+/**
+ * The persistent app-setup banner: a strip under the topbar while the app
+ * is NOT set up — GitHub OAuth missing (no Client ID in settings, and/or
+ * no token installed) and/or no LLM model selected (Settings → Workflow).
+ * Facts live in state.setup (checkSetup); the strip names what is missing
+ * and offers one action, Open Settings. Not dismissible: it is the app
+ * saying "you are not set up yet", and it dies the moment the checks are
+ * green. Re-checked on boot, after a settings save, and when the GitHub
+ * token is installed or removed.
+ */
+function setupBannerEl() {
+  const s = state.setup;
+  if (!s || s.ok) return null;
+  const items = [];
+  if (!s.ghClientId) {
+    items.push("GitHub OAuth — no Client ID set (Settings → GitHub)");
+  } else if (!s.ghToken) {
+    items.push("GitHub OAuth — no token yet; click Authorize GitHub "
+      + "(Settings → GitHub)");
+  }
+  if (!s.llmModel) {
+    items.push("LLM — no model selected (Settings → Workflow)");
+  }
+  return h("div", { class: "setupbar", role: "alert" },
+    h("span", {}, h("b", {}, "App not set up: "), items.join(" · ")),
+    h("button", {
+      class: "ghost",
+      title: "open Settings and fix this",
+      onclick: () => {
+        // already there? do nothing — render() would rebuild the
+        // settings form and lose unsaved edits
+        if (state.tab === "settings") return;
+        state.tab = "settings"; state.project = null;
+        state.stableProject = null; state.projForm = null;
+        render();
+      },
+    }, "Open Settings"));
+}
+
+/** Insert/replace/remove the setup banner under the topbar. DOM surgery,
+ *  never a full re-render: the user may be mid-edit in the Settings form,
+ *  and render() would rebuild it from the SAVED settings. */
+function syncSetupBanner() {
+  if (!root) return;
+  const old = root.querySelector(":scope > .setupbar");
+  const el = setupBannerEl();
+  if (!el) { if (old) old.remove(); return; }
+  if (old) { old.replaceWith(el); return; }
+  const ws = root.querySelector(":scope > .workspace");
+  if (ws) root.insertBefore(el, ws); else root.append(el);
+}
+
+/**
+ * The app-setup check. GitHub OAuth needs a Client ID in settings AND an
+ * authorised token (both the web and device flows 400 without one); the
+ * workflow engine and the foreman need an LLM model (Settings →
+ * Workflow). Fetched into state.setup on boot / settings save /
+ * authorize / deauthorise; syncSetupBanner shows what is missing.
+ * Fail-open: unreadable settings (backend down, not booted yet) is NOT
+ * the same as an unconfigured app — no banner.
+ */
+function checkSetup() {
+  return Promise.all([
+    api("/settings").catch(() => null),
+    api("/github/token").catch(() => null),
+  ]).then(([s, tok]) => {
+    if (!s) { state.setup = null; syncSetupBanner(); return; }
+    const gh = s.github || {};
+    const wf = s.workflow || {};
+    const ghClientId = String(gh.client_id || "").trim() !== "";
+    const ghToken = !!(tok && tok.present);
+    const llmModel = String(wf.model || "").trim() !== ""
+      || String(wf.model_custom || "").trim() !== "";
+    state.setup = {
+      ghClientId, ghToken, llmModel,
+      ok: ghClientId && ghToken && llmModel,
+    };
+    syncSetupBanner();
+  }).catch(() => {}); // the setup check must never break the app
 }
 
 function loading(what) {
@@ -550,6 +634,17 @@ function style() {
       background: none; border: none; color: inherit; font-size: 14px;
       padding: 0 0 0 10px; margin: 0; cursor: pointer; font-weight: 400;
     }
+    /* the persistent app-setup banner: a strip under the topbar while
+       GitHub OAuth / an LLM model is missing (see checkSetup) */
+    .siwb .setupbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 8px 14px; flex: 0 0 auto;
+      background: rgba(210,153,34,.09);
+      border-bottom: 1px solid rgba(210,153,34,.45);
+      color: #DFB45B; font-size: 12.5px;
+      animation: siwb-fade-up .25s ease both;
+    }
+    .siwb .setupbar button { flex: 0 0 auto; }
 
     /* --- projects tab: toolbar, card grid, sections ---------------------- */
     .siwb .projbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 2px 0 12px; }
@@ -693,7 +788,7 @@ function style() {
       .siwb .cpills { margin-left: 0; width: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .siwb .banner, .siwb .spin { animation: none !important; }
+      .siwb .banner, .siwb .setupbar, .siwb .spin { animation: none !important; }
     }
   `;
   document.head.append(s);
@@ -710,6 +805,9 @@ function render() {
   mainEl.addEventListener("scroll", onBodyScroll, { passive: true });
   workspaceEl.append(mainEl);
   root.replaceChildren(topbar(), workspaceEl);
+  // the setup banner is a direct child of root (between topbar and
+  // workspace) — re-assert it after the shell is rebuilt
+  syncSetupBanner();
   applyForemanW(); // re-assert the width on whatever root node we now have
   // the foreman panel is persistent: re-attach it (never rebuilt here) so the
   // conversation, scroll position and draft input survive view switches —
@@ -3349,6 +3447,8 @@ function settingsTab() {
           refreshTok();
           devBox.replaceChildren();
           devStop();
+          // the banner's GitHub item dies with the token
+          checkSetup();
           return;
         }
         if (st.interval) interval = st.interval;  // slow_down bumps it
@@ -3391,6 +3491,7 @@ function settingsTab() {
             banner("deauthorised — GitHub token removed; "
               + "Authorize again any time", "ok");
             refreshTok();  // status now missing -> slot flips back
+            checkSetup();  // the setup banner's GitHub item returns
           } catch (e) {
             banner(e.message);
             setAuthMode("deauth");  // stay put, re-render the button
@@ -3567,6 +3668,9 @@ function settingsTab() {
       render();
       banner("saved", "ok");
       rawDirty = false;
+      // re-evaluate the setup banner against what was just saved (DOM
+      // surgery only — the toast and the form survive)
+      checkSetup();
     } catch (e) { banner(e.message); }
     finally { save.disabled = false; }
   };
@@ -3586,6 +3690,9 @@ function mount(el) {
     const on = !!(s && s.experimental);
     if (on !== state.experimental) { state.experimental = on; render(); }
   }).catch(() => {}); // no backend yet: stay on the Stable channel
+  // the app-setup check: banner at the top while GitHub OAuth / an LLM
+  // model is missing (see checkSetup)
+  checkSetup();
 }
 
 // Kiro Crew host: the host injects React before import and renders this
