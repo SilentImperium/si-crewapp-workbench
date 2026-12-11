@@ -74,7 +74,7 @@ Stable.
 settings save, a GitHub authorize, or a deauthorise — it verifies the two
 things the app needs to run: GitHub OAuth (a Client ID in settings **and**
 an installed token; both OAuth flows refuse without one) and an LLM model
-selected in Settings → Workflow. Anything missing raises a persistent,
+selected in Settings → AI Agent Endpoint Settings. Anything missing raises a persistent,
 non-dismissible banner under the topbar — *"App not set up: …"* — naming
 each gap and offering **Open Settings**; it is inserted by DOM surgery,
 never a re-render, so unsaved Settings edits survive, and it disappears

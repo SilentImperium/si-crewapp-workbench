@@ -262,7 +262,7 @@ def _model_and_infer(store):
             pass
     if not model:
         raise ValueError("no model configured — pick one in "
-                         "Settings → Workflow")
+                         "Settings → AI Agent Endpoint Settings")
     return model, infer
 
 

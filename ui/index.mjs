@@ -107,7 +107,8 @@ function banner(msg, kind = "error") {
 /**
  * The persistent app-setup banner: a strip under the topbar while the app
  * is NOT set up — GitHub OAuth missing (no Client ID in settings, and/or
- * no token installed) and/or no LLM model selected (Settings → Workflow).
+ * no token installed) and/or no LLM model selected (Settings → AI Agent
+ * Endpoint Settings).
  * Facts live in state.setup (checkSetup); the strip names what is missing
  * and offers one action, Open Settings. Not dismissible: it is the app
  * saying "you are not set up yet", and it dies the moment the checks are
@@ -125,7 +126,8 @@ function setupBannerEl() {
       + "(Settings → GitHub)");
   }
   if (!s.llmModel) {
-    items.push("LLM — no model selected (Settings → Workflow)");
+    items.push("LLM — no model selected "
+      + "(Settings → AI Agent Endpoint Settings)");
   }
   return h("div", { class: "setupbar", role: "alert" },
     h("span", {}, h("b", {}, "App not set up: "), items.join(" · ")),
@@ -159,8 +161,8 @@ function syncSetupBanner() {
 /**
  * The app-setup check. GitHub OAuth needs a Client ID in settings AND an
  * authorised token (both the web and device flows 400 without one); the
- * workflow engine and the foreman need an LLM model (Settings →
- * Workflow). Fetched into state.setup on boot / settings save /
+ * workflow engine and the foreman need an LLM model (Settings → AI Agent
+ * Endpoint Settings). Fetched into state.setup on boot / settings save /
  * authorize / deauthorise; syncSetupBanner shows what is missing.
  * Fail-open: unreadable settings (backend down, not booted yet) is NOT
  * the same as an unconfigured app — no banner.
@@ -2976,7 +2978,7 @@ function buildForemanPanel() {
       const wf = (s || {}).workflow || {};
       status.textContent = wf.model
         ? "model: " + wf.model + (wf.infer ? "  ·  " + wf.infer : "")
-        : "no model selected — Settings → Workflow";
+        : "no model selected — Settings → AI Agent Endpoint Settings";
     }).catch(() => {});
   };
 
@@ -3568,8 +3570,12 @@ function settingsTab() {
   reg("workflow.model", modelSel);
   reg("workflow.model_custom", modelCustom);
 
+  // "AI Agent Endpoint Settings" — the LLM model + inference endpoint the
+  // foreman, llm nodes and the model list read from. Named for what it
+  // configures, not for the durable-DAG workflow engine (which keeps its
+  // own drawer in the Experimental console).
   const wf = h("div", { class: "card" },
-    h("h3", {}, "Workflow"),
+    h("h3", {}, "AI Agent Endpoint Settings"),
     h("div", { class: "modelrow" }, "LLM model",
       h("div", { class: "ctl" }, modelSel, modelRefresh)),
     h("label", { class: "f" }, "custom id ", modelCustom),
