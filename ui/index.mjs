@@ -1310,6 +1310,7 @@ function scanResults(wiz) {
     return h("p", { class: "muted" },
       "no subfolders found in " + wiz.scan.path);
   }
+  const cbs = [];  // {cb, path} per row — refresh() syncs the visual tick
   const row = (it) => {
     const cb = h("input", {
       type: "checkbox", "aria-label": "import " + it.name,
@@ -1318,6 +1319,7 @@ function scanResults(wiz) {
       // scanResults has finished building, so the binding is live
       onchange: () => { wiz.sel[it.path] = cb.checked; refresh(); },
     });
+    cbs.push({ cb, path: it.path });
     // Owner: a git origin is the truth — report it, never offer to
     // override it. No git remote -> the per-row dropdown (settings
     // default owner, your login, your orgs); with nothing discovered,
@@ -1377,12 +1379,27 @@ function scanResults(wiz) {
   // the count and the import button's label track wiz.sel live (the
   // stableProjectsList pattern)
   const refresh = () => {
+    // sync the checkboxes' visual state too — select all / select none
+    // change wiz.sel, and without this the ticks on screen go stale
+    for (const e of cbs) e.cb.checked = !!wiz.sel[e.path];
     const n = items.filter((it) => wiz.sel[it.path]).length;
     countEl.textContent = items.length + " subfolder"
       + (items.length === 1 ? "" : "s") + " · " + n + " selected";
     importBtn.textContent = wiz.busy
       ? "importing…" : "Import " + n + " selected";
   };
+  // the table is built before the first refresh so the checkbox sync has
+  // something to sync (row() populates cbs as it builds the rows)
+  const tableEl = h("div", { class: "tblwrap" },
+    h("table", {},
+      h("tr", {},
+        h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "folder"),
+        h("th", { scope: "col" }, "path"),
+        h("th", { scope: "col" }, "git"),
+        h("th", { scope: "col" }, "GitHub Owner"),
+        h("th", { scope: "col" }, "harnesses"),
+        h("th", { scope: "col" }, "registry")),
+      items.map(row)));
   refresh();
 
   const catInput = h("input", {
@@ -1398,16 +1415,7 @@ function scanResults(wiz) {
   return h("div", {},
     h("div", { class: "btnrow", style: "margin:6px 0" }, allBtn, noneBtn,
       countEl),
-    h("div", { class: "tblwrap" },
-      h("table", {},
-        h("tr", {},
-          h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "folder"),
-          h("th", { scope: "col" }, "path"),
-          h("th", { scope: "col" }, "git"),
-          h("th", { scope: "col" }, "GitHub Owner"),
-          h("th", { scope: "col" }, "harnesses"),
-          h("th", { scope: "col" }, "registry")),
-        items.map(row))),
+    tableEl,
     h("div", { class: "inlineform", style: "margin:10px 0 0" },
       h("label", { class: "f" }, "Category ", catInput),
       h("label", { class: "f" }, crBox,
@@ -1512,6 +1520,7 @@ function cloneWizState() {
   if (!state.cwiz) state.cwiz = {
     dest: "", q: "", repos: null, sel: {},
     searching: false, cloning: false, results: null, err: null,
+    owners: [], identOK: false, defOwner: "", ownerLoaded: false,
   };
   return state.cwiz;
 }
@@ -1579,6 +1588,7 @@ function cloneRepoTable(cw) {
       cw.q ? "no repos match \"" + cw.q + "\""
         : "no repos visible to the stored token");
   }
+  const cbs = [];  // {cb, key} per row — refresh() syncs the visual tick
   const row = (rp) => {
     const k = cwKey(rp);
     const cb = h("input", {
@@ -1588,6 +1598,7 @@ function cloneRepoTable(cw) {
       // cloneRepoTable has finished building, so the binding is live
       onchange: () => { cw.sel[k] = cb.checked; refresh(); },
     });
+    cbs.push({ cb, key: k });
     return h("tr", {},
       h("td", {}, cb),
       h("td", {}, k),
@@ -1617,28 +1628,35 @@ function cloneRepoTable(cw) {
     type: "button", disabled: cw.cloning ? "" : null,
   }, "");
   cloneBtn.onclick = doCloneImport;
-  // local refresh: selection is per-row state — the count and the button
-  // label track cw.sel live (the scanResults pattern)
+  // local refresh: selection is per-row state — the count, the button
+  // label and the checkboxes' visual ticks all track cw.sel live (the
+  // scanResults pattern)
   const refresh = () => {
+    // sync the checkboxes' visual state too — select all / select none
+    // change cw.sel, and without this the ticks on screen go stale
+    for (const e of cbs) e.cb.checked = !!cw.sel[e.key];
     const n = repos.filter((rp) => cw.sel[cwKey(rp)]).length;
     countEl.textContent = repos.length + " repos · " + n + " selected";
     cloneBtn.textContent = cw.cloning
       ? "cloning…" : "Clone & import " + n + " selected";
   };
+  // the table is built before the first refresh so the checkbox sync has
+  // something to sync (row() populates cbs as it builds the rows)
+  const tableEl = h("div", { class: "tblwrap" },
+    h("table", {},
+      h("tr", {},
+        h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "repo"),
+        h("th", { scope: "col" }, "description"),
+        h("th", { scope: "col" }, "lang"),
+        h("th", { scope: "col" }, "pushed"),
+        h("th", { scope: "col" }, "flags")),
+      repos.map(row)));
   refresh();
 
   return h("div", {},
     h("div", { class: "btnrow", style: "margin:6px 0" }, allBtn, noneBtn,
       countEl),
-    h("div", { class: "tblwrap" },
-      h("table", {},
-        h("tr", {},
-          h("th", { scope: "col" }, ""), h("th", { scope: "col" }, "repo"),
-          h("th", { scope: "col" }, "description"),
-          h("th", { scope: "col" }, "lang"),
-          h("th", { scope: "col" }, "pushed"),
-          h("th", { scope: "col" }, "flags")),
-        repos.map(row))),
+    tableEl,
     h("div", { class: "inlineform", style: "margin:10px 0 0" }, cloneBtn),
     h("p", { class: "hint" },
       "the destination folder is created if missing; each repo lands "
@@ -1689,6 +1707,13 @@ function cloneResultsTable(cw) {
 
 function cloneImporterCard() {
   const cw = cloneWizState();
+  // owner candidates — the live OAuth identity (login + orgs) plus the
+  // settings default, the same list the folder wizard uses. Load once,
+  // then re-render so the dropdown fills in.
+  if (!cw.ownerLoaded) {
+    cw.ownerLoaded = true;
+    loadOwnerCandidates(cw).then(() => render());
+  }
   const destInput = h("input", {
     type: "text", class: "wizpath",
     placeholder: "C:\\path\\to\\clones-folder",
@@ -1696,9 +1721,28 @@ function cloneImporterCard() {
     oninput: (e) => { cw.dest = e.target.value; },
     onkeydown: (e) => { if (e.key === "Enter") doFindRepos(qInput); },
   });
+  // the owner dropdown: pick an owner and the list re-runs for that
+  // owner — no typing. The free-text filter stays for name/description
+  // searches; the two stay in sync (typing a non-owner clears the pick).
+  const curOwner = (cw.owners || []).includes(cw.q) ? cw.q : "";
+  const ownerSel = h("select", {
+    "aria-label": "owner",
+    onchange: (e) => { qInput.value = e.target.value; doFindRepos(qInput); },
+  },
+    h("option", { value: "", selected: curOwner === "" ? "" : null },
+      cw.owners.length ? "(any owner)" : "(no identities yet)"),
+    ...(cw.owners || []).map((o) => h("option", {
+      value: o, selected: o === curOwner ? "" : null,
+    }, o)));
   const qInput = h("input", {
     type: "text", placeholder: "filter: name, owner or description…",
     value: cw.q, "aria-label": "repo filter",
+    oninput: (e) => {
+      cw.q = e.target.value;
+      // keep the dropdown honest: it shows the pick only while the
+      // filter text is exactly one of the known owners
+      ownerSel.value = (cw.owners || []).includes(cw.q) ? cw.q : "";
+    },
     onkeydown: (e) => { if (e.key === "Enter") doFindRepos(qInput); },
   });
   const findBtn = h("button", {
@@ -1723,7 +1767,7 @@ function cloneImporterCard() {
       + "and a crew per repo."),
     h("div", { class: "inlineform", style: "margin:8px 0" },
       h("label", { class: "f" }, "Clone into ", destInput),
-      qInput, findBtn),
+      ownerSel, qInput, findBtn),
     body,
   ];
   if (cw.results) kids.push(cloneResultsTable(cw));
