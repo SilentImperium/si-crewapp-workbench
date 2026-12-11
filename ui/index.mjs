@@ -1287,9 +1287,13 @@ function stableProjectView(pid) {
           // the daily-moves bar sits directly under the dashboard,
           // full-width so its buttons read as one horizontal row
           quickOpenCard(pid, proj),
+          // identity & Issue Radar are the two at-a-glance fact cards —
+          // side by side in one grid row (the auto-fit grid packs them
+          // whenever the window allows two columns); the data-heavy
+          // GitHub Metrics card sits full-width beneath the pair
           identityCard(proj, c),
-          githubMetricsCard(pid, proj),
-          radarCard(pid, c)));
+          radarCard(pid, c),
+          githubMetricsCard(pid, proj)));
           // parked from the Stable view for now (0.7.4): the loadout
           // & harnesses generator and the provisioning card still
           // live in the Experimental console; the project-files
