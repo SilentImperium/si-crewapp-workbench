@@ -345,9 +345,6 @@ function style() {
     .siwb .btnrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0 2px; }
     .siwb .inlineform { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .siwb .inlineform input[type=text] { width: 130px; margin: 0; padding: 4px 8px; }
-    /* the clone destination path input: 35% wider than the inline
-       default (130px -> 176px); later rule wins at equal specificity */
-    .siwb .inlineform input.clonedest { width: 176px; }
     .siwb .dangerhint { color: #F0A9A5; font-size: 12px; margin: 8px 0 4px; }
     .siwb .dangerhint { color: #F0A9A5; font-size: 12px; margin: 8px 0 4px; }
 
@@ -1683,7 +1680,8 @@ function resultsTable(wiz) {
 // .git/config, and git output that might echo it is scrubbed.
 function cloneWizState() {
   if (!state.cwiz) state.cwiz = {
-    dest: "", q: "", repos: null, sel: {},
+    // the crew-managed-projects folder is the default landing zone
+    dest: "d:\\dev\\crew-managed-projects", q: "", repos: null, sel: {},
     searching: false, cloning: false, results: null, err: null,
   };
   return state.cwiz;
@@ -1817,11 +1815,23 @@ function cloneRepoTable(cw) {
       repos.map(row)));
   refresh();
 
+  // the destination input lives right above the submit button: the path
+  // is typed where the decision to clone is made, not up in the search
+  // bar. Enter does the same act as the button.
+  const destInput = h("input", {
+    type: "text", class: "wizpath clonedest",
+    placeholder: "C:\\path\\to\\clones-folder",
+    value: cw.dest, "aria-label": "clone destination folder",
+    oninput: (e) => { cw.dest = e.target.value; },
+    onkeydown: (e) => { if (e.key === "Enter") doCloneImport(); },
+  });
   return h("div", {},
     h("div", { class: "btnrow", style: "margin:6px 0" }, allBtn, noneBtn,
       countEl),
     tableEl,
-    h("div", { class: "inlineform", style: "margin:10px 0 0" }, cloneBtn),
+    h("div", { style: "margin:10px 0 0" },
+      h("label", { class: "f" }, "Clone into ", destInput),
+      h("div", { class: "inlineform" }, cloneBtn)),
     h("p", { class: "hint" },
       "the destination folder is created if missing; each repo lands "
       + "inside it as its own subfolder. An existing checkout at that "
@@ -1872,13 +1882,6 @@ function cloneResultsTable(cw) {
 
 function cloneImporterCard() {
   const cw = cloneWizState();
-  const destInput = h("input", {
-    type: "text", class: "wizpath clonedest",
-    placeholder: "C:\\path\\to\\clones-folder",
-    value: cw.dest, "aria-label": "clone destination folder",
-    oninput: (e) => { cw.dest = e.target.value; },
-    onkeydown: (e) => { if (e.key === "Enter") doFindRepos(qInput); },
-  });
   const qInput = h("input", {
     type: "text", placeholder: "filter: name, owner or description…",
     value: cw.q, "aria-label": "repo filter",
@@ -1905,7 +1908,6 @@ function cloneImporterCard() {
       + "folder and runs the full import: project registry, Issue Radar, "
       + "and a crew per repo."),
     h("div", { class: "inlineform", style: "margin:8px 0" },
-      h("label", { class: "f" }, "Clone into ", destInput),
       qInput, findBtn),
     body,
   ];
