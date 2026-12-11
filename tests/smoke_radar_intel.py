@@ -34,7 +34,7 @@ fails = []
 checks = 0
 # hermetic: no network for the git-baseline live verify OR the register
 # route's real-repo guard — a swappable reply, defaulting to "exists"
-repo_state_reply = ["exists", "patched (test)"]
+repo_state_reply = ["exists", "patched (test)", None]
 real_repo_state = github.github_repo_state
 github.github_repo_state = lambda doc, o, n: tuple(repo_state_reply)
 
@@ -184,7 +184,7 @@ try:
         "name": "Ghost Proj", "path": g_dir,
         "owner": "acme", "repo": "ghost"})
     check("guard: project created", st == 201, str(gproj)[:200])
-    repo_state_reply[:] = ["missing", "github says 404"]
+    repo_state_reply[:] = ["missing", "github says 404", None]
     st, body = api.dispatch("POST", "/projects/ghost-proj/radar/register")
     check("guard: definitive 404 -> 400 refusal, names the way out",
           st == 400 and "does not exist on GitHub" in body.get("error", "")
@@ -193,11 +193,11 @@ try:
     check("guard: refusal wrote nothing (no row, no crew)",
           cfg.get("repos") == [] and not radar.list_crews("acme", "ghost"),
           str(cfg)[:200])
-    repo_state_reply[:] = ["unknown", "no github token (test)"]
+    repo_state_reply[:] = ["unknown", "no github token (test)", None]
     st, out = api.dispatch("POST", "/projects/ghost-proj/radar/register")
     check("guard: unknown (no token / API down) is not a refusal — proceeds",
           st == 200 and out.get("action") == "appended", str(out)[:200])
-    repo_state_reply[:] = ["exists", "patched (test)"]
+    repo_state_reply[:] = ["exists", "patched (test)", None]
 
     # --- 5. lock contention: a held lock is waited out, then an honest error --
     write_cfg({"repos": []})

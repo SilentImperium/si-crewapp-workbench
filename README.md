@@ -42,6 +42,12 @@ never stands up a fleet of identically named crews, and re-runs stay
 deterministic). Re-running is idempotent — an existing project is
 updated in place, never duplicated.
 
+A row's chips are live truth, and the github chip answers the sharing
+question at a glance: a verified repo reads **github on · private** (or
+· public / · internal — the `visibility` from the same live
+`GET /repos` reply the on/off check rides; unreported stays bare
+*github on*, never guessed), an unverified one reads **github off**.
+
 Beneath the wizard, a collapsible **project list** shows every registered
 project as a compact checkbox table — click a row (or focus it and press
 Enter) to open that project's overview: a Stable-channel view of its own,

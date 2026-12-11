@@ -34,7 +34,8 @@ checks = 0
 # hermetic: no network for the register route's real-repo guard (the
 # route refuses only a DEFINITIVE GitHub 404; "exists" is the happy
 # default every registration test below assumes)
-github.github_repo_state = lambda doc, o, n: ("exists", "patched (test)")
+github.github_repo_state = lambda doc, o, n: ("exists", "patched (test)",
+                                              None)
 
 
 def check(name, cond, detail=""):

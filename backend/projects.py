@@ -379,7 +379,7 @@ def _bootstrap_git(proj, doc, visibility="private"):
         return False, "git bootstrap failed: %s" % e
 
 
-_V_CACHE = {}  # (owner, repo, has_token) -> (ts, status, note); 60s TTL
+_V_CACHE = {}  # (owner, repo, has_token) -> (ts, status, note, vis); 60s TTL
 
 
 def _vc_drop(owner, repo):
@@ -401,7 +401,10 @@ def verify_git_baseline(store, proj, fresh=False):
     """The setup views must answer 'is this a real repo on GitHub?' — so
     git-baseline's DISPLAYED status is verified live (GitHub API + local
     git facts), never the stale stored flag. Read-only; never mutates.
-    Returns (status, note). A 60s in-process cache keeps view re-mounts
+    Returns (status, note, visibility) — ``visibility`` is the repo's
+    GitHub sharing ("private" / "public" / "internal") when the live
+    check confirmed the repo and GitHub reported one, else None; the
+    note names it too. A 60s in-process cache keeps view re-mounts
     from bursting the GitHub API; ``fresh`` bypasses and refreshes it."""
     repo = proj.get("repo") or {}
     owner, name = repo.get("owner"), repo.get("repo")
@@ -409,14 +412,15 @@ def verify_git_baseline(store, proj, fresh=False):
     key = (owner, name, bool(github._token(doc)))
     hit = None if fresh else _V_CACHE.get(key)
     if hit is not None and time.time() - hit[0] < 60:
-        return hit[1], hit[2]
+        return hit[1], hit[2], hit[3]
+    vis = None
     if not owner or not name:
         status, note = "needs-run", (
             "not on GitHub — set the GitHub owner/repo, then run "
             "git-baseline: I'll create the repo, commit what's on disk and "
             "push")
     else:
-        state, why = github.github_repo_state(doc, owner, name)
+        state, why, vis = github.github_repo_state(doc, owner, name)
         url = "https://github.com/%s/%s" % (owner, name)
         target = "%s/%s" % (owner, name)
         path = proj.get("path")
@@ -424,6 +428,8 @@ def verify_git_baseline(store, proj, fresh=False):
         if state == "exists":
             status = "done"
             note = "verified live on GitHub: " + url
+            if vis:
+                note += " — " + vis
             if not path:
                 note += " — no local folder in this project"
             elif (det.get("github_remote") or "").lower() == target.lower():
@@ -442,14 +448,14 @@ def verify_git_baseline(store, proj, fresh=False):
             status = "needs-run"
             note = ("can't confirm GitHub (%s) — run git-baseline to verify "
                     "or create" % why)
-    _V_CACHE[key] = (time.time(), status, note)
-    return status, note
+    _V_CACHE[key] = (time.time(), status, note, vis)
+    return status, note, vis
 
 
 def verify_git_baseline_step(steps, store, proj, fresh=False):
     """In-place: swap the git-baseline entry's status/note for the
     live-verified truth. The pipeline must never show a stale 'done'."""
-    status, note = verify_git_baseline(store, proj, fresh=fresh)
+    status, note, _vis = verify_git_baseline(store, proj, fresh=fresh)
     for s in steps:
         if s.get("id") == "git-baseline":
             s["status"], s["note"] = status, note
@@ -975,12 +981,13 @@ def live_status(store, proj):
     flags go stale — the importer registers a project directly and never
     marks the steps — so the list must never judge on them. It gets the
     same live verifications the setup views use instead: GitHub via
-    verify_git_baseline (API, 60s cache), Issue Radar via
+    verify_git_baseline (API, 60s cache — the repo's visibility rides
+    along when verified), Issue Radar via
     verify_radar_onboard (registry file), and the crew via
     radar.list_crews (live crew records on disk; retired = none).
     Read-only; never mutates the store."""
     repo = proj.get("repo") or {}
-    gh_status, gh_note = verify_git_baseline(store, proj)
+    gh_status, gh_note, gh_vis = verify_git_baseline(store, proj)
     rd_status, rd_note = verify_radar_onboard(proj)
     crew = ((proj.get("radar") or {}).get("crew") or "").strip()
     crew_ok = False
@@ -992,7 +999,8 @@ def live_status(store, proj):
             crew_ok = crew.lower() in live_names
         except Exception:  # noqa: BLE001 — a broken crew store reads as none
             crew_ok = False
-    return {"github": {"status": gh_status, "note": gh_note},
+    return {"github": {"status": gh_status, "note": gh_note,
+                       "visibility": gh_vis},
             "radar": {"status": rd_status, "note": rd_note,
                       "crew": crew, "crew_ok": crew_ok}}
 

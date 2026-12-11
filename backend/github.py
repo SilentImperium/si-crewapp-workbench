@@ -223,10 +223,13 @@ def ensure_repo(doc, owner, name, visibility="private"):
 
 
 def github_repo_state(doc, owner, name):
-    """Read-only: does ``owner/name`` exist on GitHub? Returns
-    ("exists" | "missing" | "unknown", reason). "missing" is only
+    """Read-only: does ``owner/name`` exist on GitHub, and if so how is it
+    shared? Returns (state, reason, visibility). "missing" is only
     trustworthy WITH a token — without one a private repo is
-    indistinguishable from a 404, so that case reports "unknown"."""
+    indistinguishable from a 404, so that case reports "unknown".
+    ``visibility`` is the repo's GitHub sharing ("private" / "public" /
+    "internal") from the GET /repos payload — only on "exists" and only
+    when GitHub actually reported one, else None."""
     token = _token(doc)
     hdr = {"Accept": "application/vnd.github+json",
            "User-Agent": "si-crewapp-workbench"}
@@ -238,21 +241,30 @@ def github_repo_state(doc, owner, name):
         with urllib.request.urlopen(
                 urllib.request.Request(url, headers=hdr), timeout=10) as r:
             if r.status == 200:
-                return "exists", "https://github.com/%s/%s" % (owner, name)
-            return "unknown", "github returned HTTP %s" % r.status
+                vis = None
+                try:
+                    payload = json.loads(r.read() or b"{}")
+                    if isinstance(payload, dict):
+                        v = payload.get("visibility")
+                        if v in ("private", "public", "internal"):
+                            vis = v
+                except Exception:  # noqa: BLE001 — visibility is a bonus
+                    pass
+                return "exists", "https://github.com/%s/%s" % (owner, name), vis
+            return "unknown", "github returned HTTP %s" % r.status, None
     except urllib.error.HTTPError as e:
         if e.code == 404:
             if token:
-                return "missing", "github says 404"
+                return "missing", "github says 404", None
             return "unknown", ("no github token — a private repo is "
-                               "invisible without one")
+                               "invisible without one"), None
         if e.code in (401, 403):
             return "unknown", ("github rejected the stored token (HTTP %s) "
                                "— re-authorize in Settings → GitHub"
-                               % e.code)
-        return "unknown", "github returned HTTP %s" % e.code
+                               % e.code), None
+        return "unknown", "github returned HTTP %s" % e.code, None
     except Exception as e:  # noqa: BLE001 — surface, never silent
-        return "unknown", str(e)
+        return "unknown", str(e), None
 
 
 def current_token(doc):

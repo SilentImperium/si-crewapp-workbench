@@ -951,7 +951,13 @@ function stableProjectsList(ps, sel) {
     const live = p.live || {};
     const gh = live.github || {};
     const ghOk = gh.status === "done";
-    const ghText = ghOk ? "github on" : "github off";
+    // a verified repo names its GitHub sharing right in the chip —
+    // "github on · private" — so the list answers the visibility
+    // question without opening the project; null until verified, so
+    // the chip never claims a sharing it has not seen
+    const ghText = ghOk
+      ? "github on" + (gh.visibility ? " · " + gh.visibility : "")
+      : "github off";
     const rd = live.radar || {};
     const radarOk = rd.status === "done" && rd.crew_ok;
     const radarText = radarOk ? "radar on"

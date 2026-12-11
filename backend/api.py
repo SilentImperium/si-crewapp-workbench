@@ -435,7 +435,7 @@ def _route(method, path, body=None):
         # owner/repo skips the guard — radar.register below refuses
         # that with its own clean error.
         if owner and name:
-            state, why = github.github_repo_state(doc, owner, name)
+            state, why, _vis = github.github_repo_state(doc, owner, name)
             if state == "missing":
                 return 400, {"error": "%s/%s does not exist on GitHub (%s) "
                                       "— create it first (Fix GitHub "

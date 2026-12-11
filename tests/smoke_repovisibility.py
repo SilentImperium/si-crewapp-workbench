@@ -1,9 +1,11 @@
-"""Smoke test: repo VISIBILITY at creation — the git-baseline remediation
-lets the user pick private / public / internal, and the choice must
-survive the whole chain: /setup/run route -> run_step -> _bootstrap_git ->
-ensure_repo -> the GitHub POST body. Hermetic: urlopen is faked (requests
-recorded, never sent), _bootstrap_git/detect are stubbed for the route
-checks.
+"""Smoke test: repo VISIBILITY end to end — the git-baseline remediation
+lets the user pick private / public / internal, the choice must survive
+the whole chain: /setup/run route -> run_step -> _bootstrap_git ->
+ensure_repo -> the GitHub POST body; and the live-verified visibility
+must ride back out: github_repo_state extracts it from the GET /repos
+reply and live_status carries it to the projects list. Hermetic: urlopen
+is faked (requests recorded, never sent), _bootstrap_git/detect are
+stubbed for the route checks.
 
 Run from repo root:  python tests/smoke_repovisibility.py
 """
@@ -181,6 +183,74 @@ try:
     finally:
         projects.detect = real_detect
         projects._bootstrap_git = real_boot
+
+    # --- 4. github_repo_state: the visibility rides the "exists" reply -----
+    # (fake_urlopen: everything but GET /user falls through to
+    #  next_status / next_payload; _token is the real one and finds no
+    #  token file in DATA unless the case installs one)
+    for want in ("private", "public", "internal"):
+        next_status[0], next_payload[0] = 200, {
+            "full_name": "acme/w", "visibility": want}
+        state, why, vis = github.github_repo_state(DOC, "acme", "w")
+        check("repo state %s: exists + visibility passthrough" % want,
+              state == "exists" and vis == want
+              and why == "https://github.com/acme/w",
+              "%s %s %s" % (state, why, vis))
+
+    next_status[0], next_payload[0] = 200, {"full_name": "acme/w"}
+    state, why, vis = github.github_repo_state(DOC, "acme", "w")
+    check("repo state: 200 without a visibility field -> None, never guessed",
+          state == "exists" and vis is None,
+          "%s %s %s" % (state, why, vis))
+
+    def raise_http(code):
+        def boom(req, timeout=None):
+            raise github.urllib.error.HTTPError(
+                "https://api.github.com/repos/acme/w", code, "err", {}, None)
+        return boom
+
+    real_state_urlopen = github.urllib.request.urlopen
+    github.urllib.request.urlopen = raise_http(404)
+    state, why, vis = github.github_repo_state(DOC, "acme", "w")
+    check("repo state: 404 no token -> unknown + None (private is invisible)",
+          state == "unknown" and vis is None and "token" in why,
+          "%s %s %s" % (state, why, vis))
+    github._token = lambda doc: "fake-token"
+    state, why, vis = github.github_repo_state(DOC, "acme", "w")
+    check("repo state: 404 with token -> missing + None",
+          state == "missing" and vis is None,
+          "%s %s %s" % (state, why, vis))
+    github._token = real_token
+    github.urllib.request.urlopen = real_state_urlopen
+    next_status[0], next_payload[0] = 202, {}
+    state, why, vis = github.github_repo_state(DOC, "acme", "w")
+    check("repo state: odd status -> unknown + None",
+          state == "unknown" and vis is None,
+          "%s %s %s" % (state, why, vis))
+
+    # --- 5. live_status: the projects-list row carries the visibility ------
+    real_repo_state = github.github_repo_state
+    try:
+        github.github_repo_state = (
+            lambda doc, o, n: ("exists", "https://github.com/%s/%s" % (o, n),
+                               "public"))
+        live = projects.live_status(api._STORE,
+                                    {"repo": {"owner": "acme",
+                                              "repo": "vislist"}})
+        check("live_status: verified repo carries visibility + note names it",
+              live["github"]["status"] == "done"
+              and live["github"]["visibility"] == "public"
+              and "public" in live["github"]["note"],
+              json.dumps(live["github"]))
+        github.github_repo_state = lambda doc, o, n: ("exists", "url", None)
+        live = projects.live_status(api._STORE,
+                                    {"repo": {"owner": "acme",
+                                              "repo": "novis"}})
+        check("live_status: unreported visibility stays null",
+              live["github"]["visibility"] is None,
+              json.dumps(live["github"]))
+    finally:
+        github.github_repo_state = real_repo_state
 finally:
     github.urllib.request.urlopen = real_urlopen
 
