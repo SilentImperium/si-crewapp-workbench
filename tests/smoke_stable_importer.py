@@ -1,7 +1,9 @@
 """Smoke test: the STABLE Issue Radar project importer — folder scan,
 bulk import with categorisation (parent-folder name or custom label),
-auto Issue Radar registration + a crew per project, idempotency, and the
-settings-level experimental master switch.
+Issue Radar registration + a crew ONLY when the GitHub repo is real (a
+git origin, or a repo this run created — a derived slug with no repo
+behind it stays radar-pending, never registered on a guess),
+idempotency, and the settings-level experimental master switch.
 
 Run from repo root:  python tests/smoke_stable_importer.py
 """
@@ -26,10 +28,13 @@ import radar         # noqa: E402
 
 # hermetic: ensure_repo is a real GitHub write — record, never perform
 repo_calls = []
+repo_fail = set()   # (owner, repo) pairs the fake reports as un-creatable
 
 
 def fake_ensure_repo(doc, o, n):
     repo_calls.append((o, n))
+    if (o, n) in repo_fail:
+        return False, "no github token (test)"
     return True, "patched (test)"
 
 
@@ -150,32 +155,33 @@ try:
     check("registry: beta project exists with the category",
           st == 200 and proj.get("category") == "mycat", str(proj)[:200])
 
-    # Issue Radar: both repos in the config, each with a crew
+    # Issue Radar follows the REAL repo: beta's git origin registers,
+    # alpha (derived slug, no repo, create_repos off) stays pending
     cfg = read_cfg()
     rows = {(r.get("owner"), r.get("repo")) for r in cfg.get("repos") or []}
     check("radar: acme/beta registered in Issue Radar's config",
           ("acme", "beta") in rows, str(cfg)[:300])
-    check("radar: si/alpha registered in Issue Radar's config",
-          ("si", "alpha") in rows, str(cfg)[:300])
+    check("radar: si/alpha NOT registered — derived slug, no repo yet",
+          ("si", "alpha") not in rows, str(cfg)[:300])
     check("radar: beta crew stood up",
           (res["beta"].get("crew") or {}).get("ok") is True
           and bool(radar.list_crews("acme", "beta")),
           str(res["beta"].get("crew"))[:200])
-    check("radar: alpha crew stood up",
-          (res["alpha"].get("crew") or {}).get("ok") is True
-          and bool(radar.list_crews("si", "alpha")),
-          str(res["alpha"].get("crew"))[:200])
+    check("radar: alpha row is radar-pending, names the way out, no crew",
+          res["alpha"].get("radar") is None
+          and res["alpha"].get("radar_pending") is True
+          and "radar pending" in (res["alpha"].get("radar_note") or "")
+          and res["alpha"].get("crew") is None
+          and not radar.list_crews("si", "alpha"),
+          str(res["alpha"])[:300])
     st, proj = api.dispatch("GET", "/projects/beta")
     check("registry: beta flagged radar-registered with a crew name",
           proj["radar"]["registered"] is True and proj["radar"]["crew"],
           str(proj["radar"]))
-    check("crew names vary across the batch (seeded rotation, not all alike)",
-          (res["alpha"].get("crew") or {}).get("name")
-          and (res["beta"].get("crew") or {}).get("name")
-          and (res["alpha"]["crew"].get("name")
-               != res["beta"]["crew"].get("name")),
-          "alpha=%s beta=%s" % ((res["alpha"].get("crew") or {}).get("name"),
-                                (res["beta"].get("crew") or {}).get("name")))
+    st, proj = api.dispatch("GET", "/projects/alpha")
+    check("registry: alpha record keeps radar.registered false",
+          st == 200 and proj["radar"]["registered"] is False,
+          str(proj["radar"]))
 
     # --- 3. idempotency: re-running updates in place, never duplicates ------
     n_before = len(api._STORE.load()["projects"])
@@ -192,6 +198,11 @@ try:
     check("bulk-import: radar re-run says already-connected",
           (res2["beta"].get("radar") or {}).get("action") == "already-connected",
           str(res2["beta"].get("radar"))[:200])
+    check("bulk-import: alpha re-run stays radar-pending (still no repo)",
+          res2["alpha"].get("radar") is None
+          and res2["alpha"].get("radar_pending") is True
+          and res2["alpha"].get("crew") is None,
+          str(res2["alpha"])[:300])
 
     # --- 4. category defaults: parent folder name + per-item override -------
     st, out3 = api.dispatch("POST", "/projects/bulk-import", {
@@ -240,6 +251,11 @@ try:
           str(res.get("gamma"))[:250])
     check("owner: create_repos off -> GitHub untouched", repo_calls == [],
           str(repo_calls))
+    check("owner: derived slug without repo creation stays radar-pending",
+          res["gamma"].get("radar") is None
+          and res["gamma"].get("radar_pending") is True
+          and "derived" in (res["gamma"].get("radar_note") or ""),
+          str(res.get("gamma"))[:250])
 
     # the git origin is the truth: a per-row pick can't shadow it
     st, out = api.dispatch("POST", "/projects/bulk-import", {
@@ -266,6 +282,54 @@ try:
     check("create_repos: result carries the github note",
           (res["gamma"].get("github_repo") or {}).get("ok") is True,
           str(res.get("gamma"))[:250])
+    # the repo this run created IS real -> radar tags it, record flips on
+    cfg7 = read_cfg()
+    rows7 = {(r.get("owner"), r.get("repo")) for r in cfg7.get("repos") or []}
+    check("create_repos: real repo -> perrow/gamma registered in Issue Radar",
+          ("perrow", "gamma") in rows7
+          and res["gamma"].get("radar_pending") is False
+          and bool((res["gamma"].get("radar") or {}).get("action")),
+          str(cfg7)[:300])
+    st, proj = api.dispatch("GET", "/projects/gamma")
+    check("create_repos: record flipped to radar-registered with a crew",
+          st == 200 and proj["radar"]["registered"] is True
+          and bool(proj["radar"].get("crew"))
+          and bool(radar.list_crews("perrow", "gamma")),
+          str(proj.get("radar")))
+    check("crew names vary across slugs (seeded rotation, not all alike)",
+          (res["gamma"].get("crew") or {}).get("name")
+          and (res2["beta"].get("crew") or {}).get("name")
+          and res["gamma"]["crew"].get("name")
+          != res2["beta"]["crew"].get("name"),
+          "gamma=%s beta=%s" % ((res["gamma"].get("crew") or {}).get("name"),
+                                (res2["beta"].get("crew") or {}).get("name")))
+
+    # --- 7b. ensure_repo failure: never register a repo that was not created
+    delta = mksub(parent, "delta")         # plain folder, no git
+    repo_fail.add(("si", "delta"))
+    st, out = api.dispatch("POST", "/projects/bulk-import", {
+        "folder": parent, "create_repos": True,
+        "items": [{"path": delta, "owner": "si"}],
+    })
+    res = {r["name"]: r for r in out.get("results") or []}
+    check("repo-fail: github_repo reports the failure",
+          st == 200 and (res["delta"].get("github_repo") or {}).get("ok") is False,
+          str(res.get("delta"))[:250])
+    check("repo-fail: radar pending, names the failure, stands up no crew",
+          res["delta"].get("radar") is None
+          and res["delta"].get("radar_pending") is True
+          and "no github token" in (res["delta"].get("radar_note") or "")
+          and res["delta"].get("crew") is None
+          and not radar.list_crews("si", "delta"),
+          str(res.get("delta"))[:300])
+    cfg8 = read_cfg()
+    rows8 = {(r.get("owner"), r.get("repo")) for r in cfg8.get("repos") or []}
+    check("repo-fail: si/delta NOT in Issue Radar's config",
+          ("si", "delta") not in rows8, str(cfg8)[:300])
+    st, proj = api.dispatch("GET", "/projects/delta")
+    check("repo-fail: record keeps radar.registered false",
+          st == 200 and proj["radar"]["registered"] is False,
+          str(proj["radar"]))
 
     # --- 8. host-mode routing: the gateway proxy path -> route table --------
     # regression: the host handler once stripped the query string, so

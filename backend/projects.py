@@ -680,8 +680,15 @@ def scan_folder(store, path):
 
 
 def bulk_import(store, data_dir, spec):
-    """Register each selected folder as a project, categorise it, put it in
-    Issue Radar, and stand up a crew. Returns a per-item report.
+    """Register each selected folder as a project and categorise it.
+    Issue Radar registration + a crew follow the REAL GitHub repo, never a
+    guess: a folder whose slug comes from its git origin, or whose repo
+    this run created, is put in Issue Radar and crewed; a derived slug
+    with no repo behind it stays radar-pending (the row carries
+    ``radar_pending`` + ``radar_note``, the record keeps
+    ``radar.registered`` false) until the repo exists — registering a
+    phantom slug strands the project the moment the real repo lands under
+    a different owner. Returns a per-item report.
 
     ``spec``: ``{folder, category, owner, create_repos?, items:
     [{path, name?, category?, owner?}]}``.
@@ -737,11 +744,14 @@ def bulk_import(store, data_dir, spec):
                 proj = update_project(store, pid, {
                     "path": abspath, "category": cat})
             else:
+                # the record starts honest: radar.registered FALSE. The
+                # flag flips to True below only when a real registration
+                # succeeds — never up front on a derived guess.
                 proj = create_project(store, {
                     "name": name, "path": abspath, "category": cat,
                     "owner": owner, "repo": repo,
                     "baseline": det.get("baseline") or "main",
-                    "radar": True,
+                    "radar": False,
                 })
         except (ValueError, KeyError) as e:
             results.append({"name": name, "path": abspath, "pid": pid,
@@ -757,11 +767,40 @@ def bulk_import(store, data_dir, spec):
             ok, note = github.ensure_repo(doc, owner, repo)
             repo_out = {"ok": bool(ok), "note": note}
 
-        # 2) Issue Radar + crew (only when a GitHub owner/repo is known)
+        # 2) Issue Radar + crew — ONLY when the GitHub repo is real.
+        #    A derived slug is a guess until something makes it true, and
+        #    registering a guess is what strands a project: the registry
+        #    row + crew key on a slug no repo lives under, while the live
+        #    radar check judges on the record's CURRENT owner — the moment
+        #    the real repo lands elsewhere the radar goes amber. The two
+        #    trustworthy sources: the folder's own git origin (derived
+        #    False — the remote is the truth) and a repo THIS run created
+        #    (create_repos, ensure_repo ok). Anything else: the row says
+        #    radar-pending and the record keeps registered False.
         owner = (proj.get("repo") or {}).get("owner") or ""
         repo = (proj.get("repo") or {}).get("repo") or ""
-        radar_out = crew = radar_err = crew_err = None
-        if owner and repo:
+        real_repo = (not derived) or bool(repo_out and repo_out.get("ok"))
+        radar_out = crew = radar_err = crew_err = radar_note = None
+        radar_pending = False
+        if not owner or not repo:
+            radar_pending = True
+            radar_note = ("no GitHub owner/repo yet — give the folder a git "
+                          "origin or set an owner, then re-run to connect "
+                          "it in Issue Radar")
+        elif derived and not real_repo:
+            radar_pending = True
+            if repo_out:
+                radar_note = ("radar pending — creating the GitHub repo "
+                              "failed (%s); connect %s/%s in Issue Radar "
+                              "once the repo exists"
+                              % (repo_out.get("note"), owner, repo))
+            else:
+                radar_note = ("radar pending — %s/%s is derived and no "
+                              "GitHub repo exists yet; re-run with repo "
+                              "creation on (or give the folder a git "
+                              "origin) and Issue Radar will tag the real "
+                              "repo" % (owner, repo))
+        else:
             try:
                 radar_out = radar.register(doc, owner, repo)
             except ValueError as e:
@@ -782,10 +821,6 @@ def bulk_import(store, data_dir, spec):
                             r["crew"] = crew_name
                         p2["updated"] = _now()
                 store.save(mut)
-        else:
-            radar_err = ("no GitHub owner/repo — give the folder a git "
-                         "origin or set an owner, then re-run to connect "
-                         "it in Issue Radar")
 
         results.append({
             "name": name, "path": abspath, "pid": proj.get("id"),
@@ -793,6 +828,7 @@ def bulk_import(store, data_dir, spec):
             "owner": owner, "repo": repo, "derived": derived,
             "github_repo": repo_out,
             "radar": radar_out, "radar_error": radar_err,
+            "radar_pending": radar_pending, "radar_note": radar_note,
             "crew": crew, "crew_error": crew_err,
             "status": "imported",
         })
@@ -925,7 +961,8 @@ def clone_import(store, data_dir, spec):
             })
             b = (rep.get("results") or [{}])[0]
             for k in ("pid", "category", "already", "radar", "radar_error",
-                      "crew", "crew_error", "status", "note"):
+                      "radar_pending", "radar_note", "crew", "crew_error",
+                      "status", "note"):
                 if b.get(k) is not None:
                     row[k] = b[k]
             row.setdefault("status", "imported")

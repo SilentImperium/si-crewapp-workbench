@@ -1018,8 +1018,10 @@ function stableTab() {
     h("p", { class: "muted" },
       "Point at a parent folder and the wizard enumerates its subfolders. "
       + "Pick the ones to import: each becomes a project in the registry, "
-      + "is categorised (by the parent folder's name or your custom "
-      + "label), registered in Issue Radar, and gets its own crew."),
+      + "categorised (by the parent folder's name or your custom label). "
+      + "Issue Radar registration + a crew follow the REAL GitHub repo — "
+      + "a git origin, or one this import creates; a folder with no repo "
+      + "yet stays radar-pending instead of being tagged on a guess."),
     h("div", { class: "inlineform", style: "margin:8px 0" }, folderInput, scanBtn),
     scanBox);
   wizDet.ontoggle = () => {
@@ -1749,10 +1751,12 @@ async function doImport() {
     // even if it was folded away earlier (the fold re-persists on toggle)
     state.resultsOpen = true;
     try { localStorage.setItem("siwb-results-open", "1"); } catch {}
-    const n = (r.results || [])
-      .filter((x) => x.status === "imported").length;
+    const rows = r.results || [];
+    const n = rows.filter((x) => x.status === "imported").length;
+    const nPend = rows.filter((x) => x.radar_pending).length;
     ok = "imported " + n + " project" + (n === 1 ? "" : "s") +
-      " — registered, categorised, in Issue Radar";
+      " — categorised; radar tags the real repos" +
+      (nPend ? " (" + nPend + " pending — no GitHub repo yet)" : "");
   } catch (e) { ok = null; wiz.err = e.message; }
   wiz.busy = false;
   // render() first, then banner() — render replaces root's children and
@@ -1788,6 +1792,7 @@ function resultsTable(wiz) {
           : "—"),
         h("td", {}, r.radar
           ? chip("green", "registered · " + (r.radar.action || "ok"))
+          : r.radar_pending ? chip("amber", "pending")
           : r.radar_error ? chip("red", "error") : "—"),
         h("td", {}, r.crew
           ? chip("green", r.crew.name || "crew")
@@ -1795,7 +1800,7 @@ function resultsTable(wiz) {
         h("td", { class: "muted" },
           r.note
           || (r.github_repo && !r.github_repo.ok ? r.github_repo.note : "")
-          || r.radar_error || r.crew_error || "")))));
+          || r.radar_note || r.radar_error || r.crew_error || "")))));
 }
 
 // --- STABLE: the GitHub clone importer (wizard) -------------------------------
@@ -1987,12 +1992,13 @@ function cloneResultsTable(cw) {
             r.status)),
           h("td", {}, r.radar
             ? chip("green", "registered · " + (r.radar.action || "ok"))
+            : r.radar_pending ? chip("amber", "pending")
             : r.radar_error ? chip("red", "error") : "—"),
           h("td", {}, r.crew
             ? chip("green", r.crew.name || "crew")
             : r.crew_error ? chip("red", "error") : "—"),
           h("td", { class: "muted" },
-            r.note || r.radar_error || r.crew_error || ""))))));
+            r.note || r.radar_note || r.radar_error || r.crew_error || ""))))));
 }
 
 function cloneImporterCard() {
