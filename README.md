@@ -9,7 +9,7 @@ The single, project-oriented interface for Kiro Crew. Start in
 | Path | What |
 |---|---|
 | `app.json` | Kiro Crew app manifest (menu icon, UI entry, backend entry, proxy) |
-| `ui/index.mjs` | two-channel shell — **Stable** (Issue Radar Project Importer wizard + a collapsible project list with multi-select deregistration) and **Experimental** (opt-in: Projects · Library · Settings + harness manager + foreman); zero deps |
+| `ui/index.mjs` | two-channel shell — **Stable** (Issue Radar Project Importer wizard + a collapsible project list with multi-select deregistration + per-project overview views) and **Experimental** (opt-in: Projects · Library · Settings + harness manager + foreman); zero deps |
 | `backend/main.py` | entry point: `--dev` (127.0.0.1 http) or `--gateway` (stdin/stdout, HMAC) |
 | `backend/api.py` | route table + handlers (pure functions over the store) |
 | `backend/projects.py` | project registry, import detection, setup pipeline, live Issue Radar verify |
@@ -42,8 +42,9 @@ an existing project is updated in place, never duplicated.
 
 Beneath the wizard, a collapsible **project list** shows every registered
 project as a compact checkbox table — click a row (or focus it and press
-Enter) to open that project's overview. Select one or more and hit
-**Deregister selected** for the polite exit: the repo's row is removed from
+Enter) to open that project's overview: a Stable-channel view of its own,
+led by the **Project Setup Health Check Dashboard**. Select one or more and
+hit **Deregister selected** for the polite exit: the repo's row is removed from
 Issue Radar's registry, its live crews are **retired** (the record is kept
 on disk, hidden from the crew list — mirroring Issue Radar's own
 `DELETE /crew`), and the workbench registry record is dropped. The local
@@ -66,15 +67,15 @@ Stable.
 
 **Cards fold away** — on the Stable channel the importer card, the
 import-results card, and the project list, and in the project console the
-**Project Setup Health Check Dashboard** (the first card) and the Issue
-Radar box: native `<details>` whose summary keeps the title and its
-status chips visible when folded away. The first four persist their fold
-state in `localStorage` (`siwb-wiz-open`, `siwb-results-open`,
-`siwb-stable-projects-open`, `siwb-radar-open`), like the foreman panel;
-the health dashboard's fold is computed from the live step states instead
-— collapsed by default when every check is green (a healthy project's
-overview stays tight), open when anything needs attention. A
-fresh import re-opens the results card even if it had been folded away.
+Issue Radar box: native `<details>` whose summary keeps the title and its
+status chips visible when folded away; the fold state persists in
+`localStorage` (`siwb-wiz-open`, `siwb-results-open`,
+`siwb-stable-projects-open`, `siwb-radar-open`), like the foreman panel.
+The stable project view's **Project Setup Health Check Dashboard** folds
+the same way, but its fold is computed from the live step states instead —
+collapsed by default when every check is green (a healthy project's
+overview stays tight), open when anything needs attention. A fresh import
+re-opens the results card even if it had been folded away.
 
 ## Dev
 

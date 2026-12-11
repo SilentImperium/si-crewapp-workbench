@@ -38,7 +38,9 @@ const state = {
   tab: "stable", experimental: false,
   expSub: "projects",           // experimental sub-tab: "projects" | "library"
   wiz: null,                     // the stable importer wizard's state
-  project: null,
+  project: null,                 // experimental console: open project id
+  stableProject: null,           // stable channel: open project id (the
+                                 // stable project view — not the console)
   libtab: "items",              // library sub-tab: "items" | "loadouts"
   projForm: null,            // null | "new" | "import" — form sub-view
   projMode: savedProjMode,   // "grid" | "table" — persisted in localStorage
@@ -723,7 +725,9 @@ function saveForemanW() {
 
 /** Scroll memory: where in each view the body was, as a ratio of max scroll. */
 function viewKey() {
-  return state.project ? "p:" + state.project : "t:" + state.tab;
+  if (state.project) return "p:" + state.project;
+  if (state.stableProject) return "sp:" + state.stableProject;
+  return "t:" + state.tab;
 }
 function onBodyScroll() {
   const main = mainEl;
@@ -789,10 +793,15 @@ function topbar() {
     h("span", { class: "logo" }, "SI Workbench"),
     h("nav", { "aria-label": "sections" }, tabs.map(([t, label]) =>
       h("button", {
-        class: "tab" + (!state.project && state.tab === t ? " on" : ""),
+        class: "tab" + (!state.project && !state.stableProject
+                        && state.tab === t ? " on" : ""),
         type: "button",
-        "aria-pressed": String(!state.project && state.tab === t),
-        onclick: () => { state.tab = t; state.project = null; state.projForm = null; render(); },
+        "aria-pressed": String(!state.project && !state.stableProject
+                              && state.tab === t),
+        onclick: () => {
+          state.tab = t; state.project = null; state.stableProject = null;
+          state.projForm = null; render();
+        },
       }, label))),
     expOn && state.tab === "experimental"
       ? h("button", {
@@ -813,6 +822,7 @@ function tabView() {
   }
   if (state.tab === "experimental") return experimentalView();
   if (state.tab === "settings") return settingsTab();
+  if (state.stableProject) return stableProjectView(state.stableProject);
   return stableTab();
 }
 
@@ -1000,10 +1010,10 @@ function stableProjectsList(ps, sel) {
       class: "click",
       tabindex: "0",
       title: "open " + p.name + "'s overview",
-      onclick: () => openProject(p.id),
+      onclick: () => openStableProject(p.id),
       onkeydown: (e) => {
         if (e.target !== e.currentTarget) return;
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openProject(p.id); }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openStableProject(p.id); }
       },
     },
       h("td", {}, cb),
@@ -1082,6 +1092,47 @@ function stableProjectsList(ps, sel) {
           h("th", { scope: "col" }, "repo"), h("th", { scope: "col" }, "radar"),
           h("th", { scope: "col" }, "setup")),
         ps.map(row))));
+}
+
+// --- STABLE: a project's own view -------------------------------------------
+// Click a row in the project list and you land HERE: the project's overview
+// on the Stable channel — its own view area, built up incrementally, NOT
+// the Experimental console (which keeps its own cards untouched). The
+// first card is the Project Setup Health Check Dashboard: collapsed by
+// default while every check is green, open when anything needs attention.
+// Further Stable-appropriate cards can join the grid below it.
+function openStableProject(id) {
+  state.stableProject = id;
+  render();
+}
+
+function stableProjectView(pid) {
+  const box = h("div", {}, loading("project"));
+  Promise.all([
+    api("/projects/" + pid),
+    api("/projects/" + pid + "/setup").catch(() => null),
+  ])
+    .then(([proj, steps]) => {
+      // named steps where the pipeline knows them; the stored record's
+      // steps as the fallback (same shape, ids + names + statuses)
+      const named = (steps && steps.length) ? steps : (proj.steps || []);
+      const reg = (proj.radar || {}).registered;
+      box.replaceChildren(
+        h("div", { class: "chead" },
+          h("button", {
+            class: "ghost",
+            onclick: () => { state.stableProject = null; render(); },
+          }, "← projects"),
+          h("h2", { class: "cname" }, proj.name || pid),
+          h("span", { class: "cpills" },
+            h("span", { class: "chip " + (reg ? "green" : "dim") },
+              reg ? "radar on" : "radar off"),
+            h("span", { class: "pid" }, pid))),
+        h("div", { class: "cgrid" },
+          healthDashboard(named, pid)));
+    })
+    .catch((e) => box.replaceChildren(errBox(e.message)));
+  return box;
 }
 
 // Owner candidates for the per-row dropdown: the settings default owner
@@ -1742,7 +1793,14 @@ function projectView() {
               h("span", { class: "chip " + v, title: k + " status" }, k)),
             h("span", { class: "pid" }, pid))),
         h("div", { class: "cgrid" },
-          healthDashboard(named, pid),
+          h("div", { class: "card", style: "grid-column: 1 / -1" },
+            h("h3", {}, "Setup pipeline"),
+            h("p", { class: "muted" },
+              "Run steps individually or in order; steps can be toggled "
+              + "off to skip them (idempotent — safe to re-run). "
+              + "git-baseline's status is verified live against GitHub, "
+              + "not remembered."),
+            pipelineView(named, pid)),
           radarCard(pid, c),
           repoCard(c),
           intelCard(c),
@@ -1979,15 +2037,17 @@ function intelCard(c) {
 }
 
 /**
- * Project Setup Health Check Dashboard — the FIRST card of the console.
- * A fold card (the house <details> pattern): the summary keeps the title
- * and live status chips visible when folded away. The fold default is
- * computed from the live step states, never stored: ALL checks green (every
- * enabled step done) -> collapsed by default, so a healthy project's
- * overview stays tight; anything less -> open, so whatever needs attention
- * greets you. Toggling is pure DOM (native <details>), like the other fold
- * cards; the next console re-render (after a run check etc.) recomputes the
- * default from the fresh states.
+ * Project Setup Health Check Dashboard — the FIRST card of the stable
+ * project view (a project's own view on the Stable channel). A fold card
+ * (the house <details> pattern): the summary keeps the title and live
+ * status chips visible when folded away. The fold default is computed from
+ * the live step states, never stored: ALL checks green (every enabled step
+ * done) -> collapsed by default, so a healthy project's overview stays
+ * tight; anything less -> open, so whatever needs attention greets you.
+ * Toggling is pure DOM (native <details>), like the other fold cards; the
+ * next re-render (after a run check etc.) recomputes the default from the
+ * fresh states. The Experimental console keeps its own plain Setup
+ * pipeline card — left there deliberately, to be built out incrementally.
  */
 function healthDashboard(steps, pid) {
   const all = steps || [];
