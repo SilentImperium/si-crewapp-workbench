@@ -1,5 +1,7 @@
 # SI Workbench
 
+[![Support this project on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/silentimperium)
+
 The single, project-oriented interface for Kiro Crew. Start in
 [`backend/`](backend) for the data model and route table and
 [`ui/index.mjs`](ui/index.mjs) for the interface.
